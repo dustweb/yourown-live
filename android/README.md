@@ -9,3 +9,6 @@ CI uploads a debug APK and unsigned release after tests. Signed publishing is re
 
 ## Upstream
 Sync upstream reference mirrors Gyf0402/yourown-live main into upstream-main daily and reports changed core files. It never runs upstream code or merges it automatically into signed Android main. Review and port upstream changes before releasing.
+
+## In-app updates
+The check-update button queries only dustweb/yourown-live Android release tags and matching APK assets. Preview builds include prereleases; stable builds exclude them. Updates open this fork's release page for installation. No upstream desktop assets are offered.

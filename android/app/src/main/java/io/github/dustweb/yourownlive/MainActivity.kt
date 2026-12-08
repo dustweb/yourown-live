@@ -27,6 +27,8 @@ import java.util.concurrent.Future
 @androidx.annotation.OptIn(UnstableApi::class)
 class MainActivity:Activity(){
     private val executor=Executors.newSingleThreadExecutor()
+    private val updateExecutor=Executors.newSingleThreadExecutor()
+    private var checkingUpdate=false
     private var task:Future<*>?=null
     private var generation=0
     private var player:ExoPlayer?=null
@@ -55,7 +57,11 @@ class MainActivity:Activity(){
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root=column().apply{setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(Color.rgb(20,23,28))}
         top=column()
-        top.addView(label("YourOwn Live · Android Alpha",20f))
+        val titleRow=row()
+        val version=packageManager.getPackageInfo(packageName,0).versionName?:"unknown"
+        titleRow.addView(label("YourOwn Live "+version,17f),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+        titleRow.addView(button("检查更新"){checkUpdate()})
+        top.addView(titleRow)
         top.addView(label("四平台原生直连测试版 · 官方网页备用"))
         val entry=row()
         platform=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,Platform.entries.map{it.label})}
@@ -80,6 +86,26 @@ class MainActivity:Activity(){
         lower.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
         root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
         setContentView(root);load();render()
+    }
+    private fun checkUpdate(){
+        if(checkingUpdate)return
+        checkingUpdate=true
+        val version=packageManager.getPackageInfo(packageName,0).versionName?:"0.0.0"
+        status.text="正在检查自己的 GitHub 仓库更新"
+        updateExecutor.submit{
+            val checked=runCatching{UpdateChecker.latest(version)}
+            runOnUiThread{
+                checkingUpdate=false
+                if(isFinishing||isDestroyed)return@runOnUiThread
+                checked.onSuccess{update->
+                    if(update==null)status.text="已是最新可用安卓版本："+version
+                    else AlertDialog.Builder(this).setTitle("发现新版本 "+update.version)
+                        .setMessage("当前 "+version+"；请从本项目 Releases 下载正式签名 APK 后覆盖安装。")
+                        .setPositiveButton("查看下载"){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(update.page)))}}
+                        .setNegativeButton("稍后",null).show()
+                }.onFailure{status.text="检查更新失败，可在 GitHub Releases 查看"}
+            }
+        }
     }
     private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room){
@@ -146,5 +172,5 @@ class MainActivity:Activity(){
     }
     private fun release(){val old=player;player=null;video.player=null;old?.release()}
     override fun onStop(){super.onStop();++generation;task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){++generation;task?.cancel(true);release();executor.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){++generation;task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
 }
