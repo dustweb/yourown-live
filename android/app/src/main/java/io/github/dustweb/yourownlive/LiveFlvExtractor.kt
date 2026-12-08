@@ -39,6 +39,10 @@ class LiveFlvExtractor:Extractor{
     private var firstKey=false
     private var baseMs:Long?=null
     private val tag=ByteArray(11)
+    private val fileHeader=ByteArray(9)
+    private val previousTag=ByteArray(4)
+    private val payload=ParsableByteArray(ByteArray(65536),0)
+    private val startCode=ParsableByteArray(byteArrayOf(0,0,0,1))
     private fun u(a:Byte)=a.toInt() and 255
     private fun uint24(a:ByteArray,o:Int)=(u(a[o]) shl 16) or (u(a[o+1]) shl 8) or u(a[o+2])
     private fun uint32(a:ByteArray,o:Int)=(u(a[o]).toLong() shl 24) or (u(a[o+1]).toLong() shl 16) or (u(a[o+2]).toLong() shl 8) or u(a[o+3]).toLong()
@@ -49,11 +53,11 @@ class LiveFlvExtractor:Extractor{
     private fun validHeader(h:ByteArray)=h.size==9&&h[0]==70.toByte()&&h[1]==76.toByte()&&h[2]==86.toByte()&&u(h[3])==1&&u(h[4]) and 0xfa==0&&uint32(h,5) in 9L..65536L
     override fun init(output:ExtractorOutput){this.output=output}
     override fun seek(position:Long,timeUs:Long){headerRead=position!=0L;firstKey=false;baseMs=null}
-    override fun release(){}
+    override fun release(){payload.reset(ByteArray(0),0)}
     override fun read(input:ExtractorInput,seekPosition:PositionHolder):Int{
         try{
             if(!headerRead){
-                val h=ByteArray(9)
+                val h=fileHeader
                 if(!input.readFully(h,0,9,true))return Extractor.RESULT_END_OF_INPUT
                 require(validHeader(h)){"Invalid FLV header"}
                 if(!tracksDeclared){
@@ -63,7 +67,7 @@ class LiveFlvExtractor:Extractor{
                     output.endTracks();output.seekMap(SeekMap.Unseekable(C.TIME_UNSET));tracksDeclared=true
                 }
                 input.skipFully((uint32(h,5)-9).toInt())
-                val prev=ByteArray(4);input.readFully(prev,0,4);require(uint32(prev,0)==0L)
+                input.readFully(previousTag,0,4);require(uint32(previousTag,0)==0L)
                 headerRead=true
                 return Extractor.RESULT_CONTINUE
             }
@@ -73,34 +77,39 @@ class LiveFlvExtractor:Extractor{
             require(u(tag[0]) and 0xe0==0&&uint24(tag,8)==0){"Unsupported encrypted/reserved FLV tag"}
             val type=u(tag[0]) and 31
             val ms=uint24(tag,4).toLong() or (u(tag[7]).toLong() shl 24)
-            if(type==8||type==9){
-                val data=ByteArray(size);input.readFully(data,0,size)
-                if(data.isNotEmpty()){
-                    if(baseMs==null)baseMs=ms
-                    val timestamp=(ms-(baseMs?:ms))*1000L
-                    if(type==8)audio?.let{readAudio(it,data,timestamp)}
-                    else video?.let{readVideo(it,data,timestamp)}
-                }
+            val consume=(type==8&&audio!=null)||(type==9&&video!=null)
+            if(consume){
+                if(size>payload.capacity()){
+                    val capacity=maxOf(size,payload.capacity()*2).coerceAtMost(8*1024*1024)
+                    payload.reset(ByteArray(capacity),size)
+                }else{payload.setPosition(0);payload.setLimit(size)}
+                input.readFully(payload.data,0,size)
             }else input.skipFully(size)
-            val prev=ByteArray(4);input.readFully(prev,0,4)
-            require(uint32(prev,0)==size.toLong()+11){"Invalid FLV previous-tag size"}
+            input.readFully(previousTag,0,4)
+            require(uint32(previousTag,0)==size.toLong()+11){"Invalid FLV previous-tag size"}
+            if(consume&&size>0){
+                if(baseMs==null)baseMs=ms
+                val timestamp=(ms-(baseMs?:ms))*1000L
+                if(type==8)audio?.let{readAudio(it,payload.data,size,timestamp)}
+                else video?.let{readVideo(it,payload.data,size,timestamp)}
+            }
             return Extractor.RESULT_CONTINUE
         }catch(e:IllegalArgumentException){throw ParserException.createForMalformedContainer(e.message?:"Invalid FLV",e)}
         catch(e:IndexOutOfBoundsException){throw ParserException.createForMalformedContainer("Truncated FLV tag",e)}
     }
-    private fun readAudio(out:TrackOutput,data:ByteArray,time:Long){
+    private fun readAudio(out:TrackOutput,data:ByteArray,size:Int,time:Long){
         when(u(data[0]) ushr 4){
             10->{
-                require(data.size>=2)
+                require(size>=2)
                 when(u(data[1])){
                     0->{
-                        val config=data.copyOfRange(2,data.size);require(config.size in 2..512)
+                        val config=data.copyOfRange(2,size);require(config.size in 2..512)
                         val parsed=AacUtil.parseAudioSpecificConfig(config)
                         out.format(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).setCodecs(parsed.codecs)
                             .setChannelCount(parsed.channelCount).setSampleRate(parsed.sampleRateHz).setInitializationData(listOf(config)).build())
                         audioFormat=true
                     }
-                    1->if(audioFormat&&data.size>2)sample(out,data.copyOfRange(2,data.size),time,true)
+                    1->if(audioFormat&&size>2)samplePayload(out,2,size-2,time,true)
                 }
             }
             2->{
@@ -110,15 +119,15 @@ class LiveFlvExtractor:Extractor{
                         .setSampleRate(rates[(u(data[0]) ushr 2) and 3]).setChannelCount(if(u(data[0]) and 1!=0)2 else 1).build())
                     audioFormat=true
                 }
-                if(data.size>1)sample(out,data.copyOfRange(1,data.size),time,true)
+                if(size>1)samplePayload(out,1,size-1,time,true)
             }
             else->throw ParserException.createForUnsupportedContainerFeature("Enhanced FLV audio codec not supported")
         }
     }
-    private fun readVideo(out:TrackOutput,data:ByteArray,time:Long){
-        val h=FlvVideoPacket.parse(data)?:return
+    private fun readVideo(out:TrackOutput,data:ByteArray,size:Int,time:Long){
+        val h=FlvVideoPacket.parse(data,size)?:return
         if(h.type==0){
-            val config=data.copyOfRange(h.offset,data.size)
+            val config=data.copyOfRange(h.offset,size)
             require(config.size in 7..262144)
             val format=Format.Builder()
             if(h.hevc){
@@ -138,20 +147,31 @@ class LiveFlvExtractor:Extractor{
             require(nalLength in 1..4)
             out.format(format.build());videoFormat=true;videoHevc=h.hevc;firstKey=false
         }else if(videoFormat&&h.hevc==videoHevc&&(firstKey||h.key)){
-            val bytes=FlvVideoPacket.annexB(data,h.offset,nalLength)
-            sample(out,bytes,time+h.compositionMs*1000L,h.key);firstKey=true
+            val total=FlvVideoPacket.nalOutputSize(data,h.offset,size,nalLength)
+            FlvVideoPacket.visitNal(data,h.offset,size,nalLength){offset,length->
+                startCode.setPosition(0);out.sampleData(startCode,4)
+                payload.setPosition(offset);out.sampleData(payload,length)
+            }
+            out.sampleMetadata(time+h.compositionMs*1000L,if(h.key)C.BUFFER_FLAG_KEY_FRAME else 0,total,0,null)
+            firstKey=true
         }
     }
-    private fun sample(out:TrackOutput,bytes:ByteArray,time:Long,key:Boolean){
-        out.sampleData(ParsableByteArray(bytes),bytes.size)
-        out.sampleMetadata(time,if(key)C.BUFFER_FLAG_KEY_FRAME else 0,bytes.size,0,null)
+    private fun samplePayload(out:TrackOutput,offset:Int,size:Int,time:Long,key:Boolean){
+        payload.setPosition(offset);out.sampleData(payload,size)
+        out.sampleMetadata(time,if(key)C.BUFFER_FLAG_KEY_FRAME else 0,size,0,null)
     }
 }
 @OptIn(UnstableApi::class)
 object PlaybackSources{
-    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream):androidx.media3.exoplayer.ExoPlayer.Builder{
+    enum class Mode(val targetMiB:Int,val minMs:Int,val maxMs:Int){
+        SINGLE(48,5000,20000),DUAL(24,4000,14000),AUDIO(12,5000,18000)
+    }
+    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream,mode:Mode=Mode.SINGLE):androidx.media3.exoplayer.ExoPlayer.Builder{
         val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-        val load=androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(5000,20000,1000,2500).build()
+        val load=androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(mode.minMs,mode.maxMs,1000,2500)
+            .setTargetBufferBytes(mode.targetMiB*1024*1024)
+            .setPrioritizeTimeOverSizeThresholds(false).build()
         return androidx.media3.exoplayer.ExoPlayer.Builder(context,renderers).setMediaSourceFactory(factory(data,stream)).setLoadControl(load)
     }
     fun factory(data:DataSource.Factory,stream:Stream):DefaultMediaSourceFactory=

@@ -88,7 +88,7 @@ class AudioService:Service(){
         val line=result.streams.getOrNull(index)?:return
         release()
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(line.headers)
-        val p=PlaybackSources.builder(this,factory,line).build()
+        val p=PlaybackSources.builder(this,factory,line,PlaybackSources.Mode.AUDIO).build()
         player=p
         p.setAudioAttributes(AudioAttributes.DEFAULT,true)
         p.setHandleAudioBecomingNoisy(true)

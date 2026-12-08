@@ -74,7 +74,7 @@ class DualActivity:Activity(){
         val pane=panes[i];val result=pane.result?:return;val stream=result.streams.getOrNull(index)?:return
         release(pane);pane.line=index
         val source=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
-        val player=PlaybackSources.builder(this,source,stream).build()
+        val player=PlaybackSources.builder(this,source,stream,PlaybackSources.Mode.DUAL).build()
         pane.player=player;pane.video.player=player;applyAudio()
         pane.status.text=result.title.take(30)+" · "+stream.label
         player.addListener(object:Player.Listener{
