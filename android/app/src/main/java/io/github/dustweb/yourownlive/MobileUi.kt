@@ -15,13 +15,13 @@ import android.widget.*
 /** Lightweight native-view design system. No additional UI runtime. */
 class MobileUi(private val context:Context){
     companion object {
-        val bg=0xff0d131d.toInt()
-        val surface=0xff172231.toInt()
-        val raised=0xff202e40.toInt()
-        val line=0xff29384a.toInt()
-        val text=0xffedf3fa.toInt()
-        val muted=0xffa2b1c3.toInt()
-        val accent=0xff61e3c2.toInt()
+        val bg=0xff101318.toInt()
+        val surface=0xff191e26.toInt()
+        val raised=0xff252d38.toInt()
+        val line=0xff303947.toInt()
+        val text=0xfff2f5f8.toInt()
+        val muted=0xffa6afbc.toInt()
+        val accent=0xff6ce2c3.toInt()
         val accentInk=0xff082d27.toInt()
         val online=0xff70e5a0.toInt()
         val amber=0xfff1c681.toInt()
@@ -51,12 +51,12 @@ class MobileUi(private val context:Context){
         if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         includeFontPadding=false;setLineSpacing(dp(2).toFloat(),1f)
     }
-    fun card(padding:Int=14)=column().apply{background=shape(surface,18,line);setPadding(dp(padding),dp(padding),dp(padding),dp(padding))}
+    fun card(padding:Int=14)=column().apply{background=shape(surface,20);setPadding(dp(padding),dp(padding),dp(padding),dp(padding))}
     fun button(value:String,primary:Boolean=false,compact:Boolean=false,action:()->Unit):Button=Button(context).apply{
         text=value;isAllCaps=false;textSize=if(compact)12f else 13f
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-        includeFontPadding=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=dp(if(compact)38 else 46)
-        setPadding(dp(if(compact)10 else 14),dp(8),dp(if(compact)10 else 14),dp(8))
+        includeFontPadding=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=dp(if(compact)44 else 48)
+        setPadding(dp(if(compact)11 else 16),dp(9),dp(if(compact)11 else 16),dp(9))
         gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END
         stateListAnimator=null
         styleButton(this,primary)
@@ -70,7 +70,8 @@ class MobileUi(private val context:Context){
             addState(states[0],shape(0xff1b2736.toInt(),12))
             addState(states[1],shape(bgColor,12))
         }
-        button.background=RippleDrawable(ColorStateList.valueOf(0x22ffffff),backgrounds,shape(Color.WHITE,12))
+        button.backgroundTintList=null
+        button.background=RippleDrawable(ColorStateList.valueOf(0x22ffffff),backgrounds,shape(Color.WHITE,14))
         button.setTextColor(ColorStateList(states,intArrayOf(0xff69798b.toInt(),color)))
     }
     fun addWeight(row:LinearLayout,child:View,weight:Float=1f,margin:Int=5){
@@ -79,13 +80,13 @@ class MobileUi(private val context:Context){
         })
     }
     fun field(view:EditText):EditText=view.apply{
-        background=shape(bg,12,line)
+        background=shape(raised,16)
         setTextColor(MobileUi.text);setHintTextColor(0xff8293a8.toInt())
         setPadding(dp(12),dp(11),dp(12),dp(11));minHeight=dp(46)
         textSize=14f
     }
     fun spinner(values:List<String>):Spinner=Spinner(context,Spinner.MODE_DROPDOWN).apply{
-        background=ripple(raised,12,line)
+        background=ripple(raised,14)
         minimumHeight=dp(46)
         setPopupBackgroundDrawable(shape(surface,12,line))
         adapter=object:ArrayAdapter<String>(context,android.R.layout.simple_spinner_item,values){
@@ -109,12 +110,36 @@ class MobileUi(private val context:Context){
         setImageResource(id);setColorFilter(color);scaleType=ImageView.ScaleType.FIT_CENTER
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+    fun iconButton(id:Int,description:String,color:Int=MobileUi.text,fill:Int=raised,action:()->Unit):ImageButton=ImageButton(context).apply{
+        setImageResource(id);setColorFilter(color)
+        contentDescription=description;scaleType=ImageView.ScaleType.FIT_CENTER
+        backgroundTintList=null;background=ripple(fill,14)
+        minimumWidth=dp(44);minimumHeight=dp(44)
+        setPadding(dp(10),dp(10),dp(10),dp(10))
+        stateListAnimator=null;setOnClickListener{action()}
+    }
+    fun textAction(id:Int,value:String,color:Int=MobileUi.text,action:()->Unit):Button=Button(context).apply{
+        text=value;isAllCaps=false;textSize=12f;includeFontPadding=false;minWidth=0;minimumWidth=0
+        minHeight=0;minimumHeight=dp(48);setPadding(dp(5),dp(7),dp(5),dp(7))
+        setTextColor(color);gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
+        backgroundTintList=null;background=ripple(Color.TRANSPARENT,12);stateListAnimator=null
+        val d=context.getDrawable(id)?.mutate()
+        d?.setTint(color);d?.setBounds(0,0,dp(19),dp(19))
+        setCompoundDrawables(null,d,null,null);compoundDrawablePadding=dp(4)
+        setOnClickListener{action()}
+    }
+    fun updateAction(button:Button,id:Int,value:String,color:Int=MobileUi.text){
+        button.text=value;button.setTextColor(color)
+        val d=context.getDrawable(id)?.mutate()
+        d?.setTint(color);d?.setBounds(0,0,dp(19),dp(19))
+        button.setCompoundDrawables(null,d,null,null)
+    }
     fun section(value:String,description:String?=null):LinearLayout=column().apply{
         addView(label(value,21f,text,true))
         description?.let{addView(gap(6));addView(label(it,12f,muted))}
     }
     fun setting(title:String,description:String,action:()->Unit):LinearLayout=row().apply{
-        background=ripple(surface,14,line);setPadding(dp(14),dp(12),dp(14),dp(12));minimumHeight=dp(68)
+        background=ripple(surface,14);setPadding(dp(14),dp(12),dp(14),dp(12));minimumHeight=dp(68)
         val texts=column()
         texts.addView(label(title,15f,text,true));texts.addView(gap(6));texts.addView(label(description,12f,muted))
         addView(texts,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
