@@ -126,6 +126,11 @@ class MainActivity:Activity(){
     private var retryTimeout:Runnable?=null
     private var playerVolume=1f
     private var voiceOnly=false
+    private val voiceProbe=VoiceProbe()
+    private var voiceDetection=1
+    private var voiceSuppressed=false
+    private lateinit var voiceHint:Button
+    private var lastPlaybackError=""
     private lateinit var voiceStage:LinearLayout
     private lateinit var voiceTitle:TextView
     private lateinit var voicePause:Button
@@ -143,7 +148,7 @@ class MainActivity:Activity(){
     private val IMPORT_CODE=202
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun label(s:String,size:Float=14f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(5),dp(4),dp(5))}
-    private fun button(s:String,f:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setOnClickListener{f()}}
+    private fun button(s:String,f:()->Unit)=Button(this).apply{text=s;textSize=12f;isAllCaps=false;minHeight=dp(42);minimumHeight=dp(42);minWidth=0;minimumWidth=0;setPadding(dp(5),dp(3),dp(5),dp(3));setOnClickListener{f()}}
     private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
     private fun add(r:LinearLayout,b:Button){r.addView(b,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))}
@@ -188,10 +193,14 @@ class MainActivity:Activity(){
         voicePause=button("暂停"){player?.let{if(it.playWhenReady)it.pause()else it.play()}}
         voiceStage.addView(voicePause)
         voiceStage.addView(button("恢复画面"){toggleVoice()})
+        voiceStage.addView(button("官方连麦舞台"){current?.let{browserRoom(it)}})
         playerFrame.addView(voiceStage,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(playerFrame,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220)))
         installGestures()
         status=label("输入直播间链接开始播放");root.addView(status)
+        voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
+        voiceHint=button("疑似语音直播画面 · 切换语音模式"){toggleVoice()}.apply{visibility=View.GONE}
+        root.addView(voiceHint)
         controls=row()
         lines=button("线路 / 画质"){choose()}.apply{isEnabled=false}
         add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:resolveInput{open(it)}})
@@ -297,7 +306,7 @@ class MainActivity:Activity(){
         status.visibility=show;controls.visibility=show;extraControls.visibility=show
         chatBox.visibility=if(inPictureInPictureMode||wide||!chatEnabled)View.GONE else View.VISIBLE
         danmakuView.visibility=if(inPictureInPictureMode||!chatEnabled||!danmakuOptions.scrolling)View.GONE else View.VISIBLE
-        if(inPictureInPictureMode)danmakuView.clearMessages()
+        if(inPictureInPictureMode){danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE}
         top.visibility=if(inPictureInPictureMode||wide)View.GONE else View.VISIBLE
         lower.visibility=top.visibility
         video.useController=!inPictureInPictureMode
@@ -358,8 +367,8 @@ class MainActivity:Activity(){
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
     private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 高清兼容（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->codecMenu();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice()}
+        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 高清兼容（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面","语音房自动识别","播放诊断")){_,i->
+            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->codecMenu();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice();9->voiceDetectionMenu();10->diagnostics()}
         }.show()
     }
     private fun codecMenu(){
@@ -392,10 +401,51 @@ class MainActivity:Activity(){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==420){if(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)enableReminders()else status.text="未授权通知，开播提醒未启用"}
     }
+    private fun voiceDetectionMenu(){
+        AlertDialog.Builder(this).setTitle("小红书语音房识别")
+            .setSingleChoiceItems(arrayOf("关闭","检测后提示（默认）","检测后自动切换"),voiceDetection){d,i->
+                voiceDetection=i;voiceSuppressed=false
+                getPreferences(MODE_PRIVATE).edit().putInt("voiceDetection",i).apply()
+                voiceProbe.stop();voiceHint.visibility=View.GONE
+                player?.let{startVoiceProbe(it)}
+                d.dismiss()
+            }.setNegativeButton("取消",null).show()
+    }
+    private fun startVoiceProbe(p:ExoPlayer){
+        if(voiceDetection==0||voiceOnly||voiceSuppressed||current?.platform!=Platform.XIAOHONGSHU||isInPictureInPictureMode)return
+        val surface=video.videoSurfaceView as? android.view.SurfaceView?:return
+        voiceProbe.start(surface,{player===p&&p.isPlaying&&!voiceOnly&&!voiceSuppressed&&!isInPictureInPictureMode&&current?.platform==Platform.XIAOHONGSHU}){
+            if(player!==p||voiceSuppressed)return@start
+            if(voiceDetection==2){voiceOnly=true;applyVoice(p);status.text="已根据连续暗色占位画面切换语音模式，可手动恢复"}
+            else voiceHint.visibility=View.VISIBLE
+        }
+    }
+    private fun diagnostics(){
+        val p=player
+        val r=current
+        val video=p?.videoFormat
+        val audio=p?.audioFormat
+        val state=when(p?.playbackState){Player.STATE_READY->"就绪";Player.STATE_BUFFERING->"缓冲";Player.STATE_ENDED->"结束";else->"未播放"}
+        val report=listOf(
+            "版本："+(packageManager.getPackageInfo(packageName,0).versionName?:""),
+            "设备："+Build.MANUFACTURER+" "+Build.MODEL+" / Android "+Build.VERSION.RELEASE,
+            "平台："+(r?.platform?.label?:"未选择"),
+            "状态："+state,
+            "线路："+(result?.streams?.getOrNull(index)?.let{if(it.enhancedFlv)"扩展FLV" else if(it.hls)"HLS" else "普通FLV/媒体"}?:"无"),
+            "视频："+(video?.let{it.sampleMimeType+" "+it.width+"×"+it.height}?:"未解析"),
+            "音频："+(audio?.sampleMimeType?:"未解析"),
+            "缓冲："+(p?.totalBufferedDuration?:0L)+" ms",
+            "最近错误："+lastPlaybackError.ifBlank{"无记录"},
+            "H.265 FLV："+if(LiveResolver.hevcFlvEnabled())"已启用/检测到硬件解码器" else "关闭或无硬件解码器"
+        ).joinToString("\n")
+        AlertDialog.Builder(this).setTitle("播放诊断（不含链接或凭据）").setMessage(report)
+            .setPositiveButton("复制"){_,_->(getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("播放诊断",report))}
+            .setNegativeButton("关闭",null).show()
+    }
     private fun toggleVoice(){
         val p=player
         if(p==null){status.text="请先开始播放";return}
-        voiceOnly=!voiceOnly
+        voiceOnly=!voiceOnly;voiceSuppressed=true;voiceProbe.stop();voiceHint.visibility=View.GONE
         applyVoice(p)
     }
     private fun applyVoice(p:ExoPlayer){
@@ -405,14 +455,14 @@ class MainActivity:Activity(){
         voiceTitle.text=result?.anchor?.ifBlank{result?.title.orEmpty()}?:result?.title.orEmpty()
         voiceStage.visibility=if(voiceOnly)View.VISIBLE else View.GONE
         voicePause.text=if(p.playWhenReady)"暂停" else "继续"
-        if(voiceOnly)video.hideController()
+        if(voiceOnly){video.hideController();voiceProbe.stop();voiceHint.visibility=View.GONE}
     }
     private fun officialMenu(){
         val platforms=Platform.entries.filter{it!=Platform.DIRECT}
         AlertDialog.Builder(this).setTitle("官方平台（网页）").setItems(platforms.map{it.label}.toTypedArray()){_,i->openOfficial(platforms[i],"")}.show()
     }
     private fun openOfficial(p:Platform,q:String){
-        runCatching{startActivityForResult(Intent(this,OfficialWebActivity::class.java).putExtra("platform",p.name).putExtra("url",Discovery.official(p,q)),204)}.onFailure{status.text="无法打开官方网页"}
+        runCatching{startActivityForResult(Intent(this,OfficialWebActivity::class.java).putExtra("platform",p.name).putExtra("url",Discovery.official(p,q)).putExtra("keyword",q.take(80)),204)}.onFailure{status.text="无法打开官方网页"}
     }
     private fun openDual(){
         val r=current
@@ -605,7 +655,7 @@ class MainActivity:Activity(){
         task?.cancel(true);val ticket=++generation
         release()
         if(!automatic)refreshAttempts=0
-        if(current!=r)voiceOnly=false
+        if(current!=r){voiceOnly=false;voiceSuppressed=false;lastPlaybackError=""}
         lineAttempts=0
         current=r;result=null;index=0
         voiceToggle.visibility=if(r.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
@@ -613,8 +663,9 @@ class MainActivity:Activity(){
         platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
         status.text="正在解析 "+r.platform.label
         (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
+        val compatibility=automatic&&refreshAttempts>0
         task=executor.submit{
-            val found=runCatching{LiveResolver.resolve(r,forceAvc=automatic&&refreshAttempts>0)}
+            val found=runCatching{LiveResolver.resolve(r,forceAvc=compatibility)}
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
                 found.onSuccess{
@@ -634,19 +685,20 @@ class MainActivity:Activity(){
         val r=result?:return;val stream=r.streams.getOrNull(i)?:return
         release();index=i
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
-        val p=ExoPlayer.Builder(this).setMediaSourceFactory(PlaybackSources.factory(factory,stream)).build()
+        val p=PlaybackSources.builder(this,factory,stream).build()
         p.setAudioAttributes(AudioAttributes.DEFAULT,true);p.setHandleAudioBecomingNoisy(true);p.volume=playerVolume
         player=p;video.player=p;applyVoice(p)
         val item=MediaItem.Builder().setUri(stream.url).apply{if(stream.hls)setMimeType(MimeTypes.APPLICATION_M3U8)}.build()
         status.text=r.title+" · "+stream.label+" · 连接中"
         p.addListener(object:Player.Listener{
+            override fun onRenderedFirstFrame(){if(player===p)startVoiceProbe(p)}
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
                 if(player===p)voicePause.text=if(playWhenReady)"暂停" else "继续"
             }
             override fun onIsPlayingChanged(isPlaying:Boolean){
                 if(player!==p)return
                 recordWatch()
-                if(isPlaying)watchingSince=SystemClock.elapsedRealtime()
+                if(isPlaying){watchingSince=SystemClock.elapsedRealtime();if(p.videoFormat!=null)startVoiceProbe(p)}
             }
             override fun onPlaybackStateChanged(state:Int){
                 if(player!==p)return
@@ -666,6 +718,7 @@ class MainActivity:Activity(){
     }
     private fun failover(p:ExoPlayer,reason:String){
         if(player!==p)return
+        lastPlaybackError=reason.take(120)
         stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
         if(retryTimeout!=null)return
         val r=result?:return
@@ -848,6 +901,7 @@ class MainActivity:Activity(){
     }
     private fun release(){
         recordWatch()
+        voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
         stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
         retryTimeout?.let{chatHandler.removeCallbacks(it)};retryTimeout=null
         val old=player;player=null;video.player=null;old?.release()

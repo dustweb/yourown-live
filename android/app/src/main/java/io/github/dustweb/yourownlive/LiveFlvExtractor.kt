@@ -149,6 +149,11 @@ class LiveFlvExtractor:Extractor{
 }
 @OptIn(UnstableApi::class)
 object PlaybackSources{
+    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream):androidx.media3.exoplayer.ExoPlayer.Builder{
+        val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val load=androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(5000,20000,1000,2500).build()
+        return androidx.media3.exoplayer.ExoPlayer.Builder(context,renderers).setMediaSourceFactory(factory(data,stream)).setLoadControl(load)
+    }
     fun factory(data:DataSource.Factory,stream:Stream):DefaultMediaSourceFactory=
         if(stream.enhancedFlv&&!stream.hls)DefaultMediaSourceFactory(data,ExtractorsFactory{arrayOf<Extractor>(LiveFlvExtractor())})
         else DefaultMediaSourceFactory(data)

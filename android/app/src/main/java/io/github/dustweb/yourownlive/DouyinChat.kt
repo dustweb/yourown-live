@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
@@ -30,22 +31,46 @@ object DouyinChat {
     private val sdkClient=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(12,TimeUnit.SECONDS).build()
     @Volatile private var cachedSdk:String?=null
     @Volatile private var sdkAt=0L
+    private fun officialSdk():String?=runCatching{
+        val html=sdkClient.newCall(Request.Builder().url("https://live.douyin.com/").header("User-Agent",LiveResolver.UA).build()).execute().use{
+            check(it.isSuccessful)
+            val source=it.body?.source()?:error("Empty page")
+            require(!source.request(2L*1024*1024+1))
+            source.readUtf8()
+        }
+        Regex("""(?:https:)?//[^"'<>\s]+webmssdk[^"'<>\s]*\.js""").findAll(html).take(20).mapNotNull{m->
+            val raw=if(m.value.startsWith("//"))"https:"+m.value else m.value
+            val url=raw.toHttpUrlOrNull()?:return@mapNotNull null
+            val host=url.host
+            if(url.isHttps&&url.port==443&&url.username.isEmpty()&&url.password.isEmpty()&&(host.endsWith(".bytetos.com")||host.endsWith(".douyin.com")||host.endsWith(".byteimg.com"))&&url.encodedPath.endsWith(".js")&&url.encodedPath.contains("webmssdk"))url.toString()else null
+        }.firstOrNull()
+    }.getOrNull()
+    private fun downloadSdk(url:String):String=sdkClient.newCall(Request.Builder().url(url).header("User-Agent",LiveResolver.UA).build()).execute().use{
+        check(it.isSuccessful){"官方弹幕 SDK HTTP "+it.code}
+        val source=it.body?.source()?:error("弹幕 SDK 无内容")
+        require(!source.request(4L*1024*1024+1)){"弹幕 SDK 过大"}
+        source.readUtf8().also{code->require(code.isNotBlank())}
+    }
     private fun sdk():String{
         val now=System.currentTimeMillis()
         cachedSdk?.takeIf{now-sdkAt<30*60*1000}?.let{return it}
-        val code=sdkClient.newCall(Request.Builder().url(SDK).header("User-Agent",LiveResolver.UA).build()).execute().use{
-            check(it.isSuccessful){"官方弹幕 SDK HTTP "+it.code}
-            val source=it.body?.source()?:error("弹幕 SDK 无内容")
-            require(!source.request(4L*1024*1024+1)){"弹幕 SDK 过大"}
-            source.readUtf8()
-        }
-        require(code.isNotBlank())
+        val url=officialSdk()?:SDK
+        val code=runCatching{downloadSdk(url)}.getOrElse{if(url==SDK)throw it else downloadSdk(SDK)}
         cachedSdk=code;sdkAt=now
         return code
     }
     private fun sign(context:Context,stub:String):String{
-        check(Looper.myLooper()!=Looper.getMainLooper())
         val code=sdk()
+        return try{signCode(context,stub,code)}catch(e:Exception){
+            if(Thread.currentThread().isInterrupted||e is InterruptedException)throw e
+            val fallback=downloadSdk(SDK)
+            if(fallback==code)throw e
+            cachedSdk=fallback;sdkAt=System.currentTimeMillis()
+            signCode(context,stub,fallback)
+        }
+    }
+    private fun signCode(context:Context,stub:String,code:String):String{
+        check(Looper.myLooper()!=Looper.getMainLooper())
         val result=AtomicReference<String?>(null)
         val holder=AtomicReference<WebView?>(null)
         val latch=CountDownLatch(1)
