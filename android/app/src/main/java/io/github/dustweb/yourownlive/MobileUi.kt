@@ -1,0 +1,124 @@
+package io.github.dustweb.yourownlive
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+
+/** Lightweight native-view design system. No additional UI runtime. */
+class MobileUi(private val context:Context){
+    companion object {
+        val bg=0xff0d131d.toInt()
+        val surface=0xff172231.toInt()
+        val raised=0xff202e40.toInt()
+        val line=0xff29384a.toInt()
+        val text=0xffedf3fa.toInt()
+        val muted=0xffa2b1c3.toInt()
+        val accent=0xff61e3c2.toInt()
+        val accentInk=0xff082d27.toInt()
+        val online=0xff70e5a0.toInt()
+        val amber=0xfff1c681.toInt()
+        val red=0xffff8c95.toInt()
+        fun platformColor(p:Platform)=when(p){
+            Platform.BILIBILI->0xfffb91b5.toInt()
+            Platform.HUYA->0xffffbb62.toInt()
+            Platform.DOUYU->0xffff986d.toInt()
+            Platform.DOUYIN->0xff8be5ef.toInt()
+            Platform.XIAOHONGSHU->0xffff8795.toInt()
+            Platform.DIRECT->accent
+        }
+    }
+    fun dp(n:Int)=(n*context.resources.displayMetrics.density+0.5f).toInt()
+    fun shape(color:Int,radius:Int=16,border:Int?=null)=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(radius).toFloat()
+        if(border!=null)setStroke(dp(1),border)
+    }
+    fun ripple(color:Int,radius:Int=14,border:Int?=null):RippleDrawable=RippleDrawable(
+        ColorStateList.valueOf(0x26ffffff),shape(color,radius,border),shape(Color.WHITE,radius)
+    )
+    fun column()=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
+    fun row()=LinearLayout(context).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+    fun gap(n:Int=8)=View(context).apply{layoutParams=LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(n));importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+    fun label(value:String,size:Float=14f,color:Int=text,bold:Boolean=false)=TextView(context).apply{
+        this.text=value;textSize=size;setTextColor(color)
+        if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        includeFontPadding=false;setLineSpacing(dp(2).toFloat(),1f)
+    }
+    fun card(padding:Int=14)=column().apply{background=shape(surface,18,line);setPadding(dp(padding),dp(padding),dp(padding),dp(padding))}
+    fun button(value:String,primary:Boolean=false,compact:Boolean=false,action:()->Unit):Button=Button(context).apply{
+        text=value;isAllCaps=false;textSize=if(compact)12f else 13f
+        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        includeFontPadding=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=dp(if(compact)38 else 46)
+        setPadding(dp(if(compact)10 else 14),dp(8),dp(if(compact)10 else 14),dp(8))
+        gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        stateListAnimator=null
+        styleButton(this,primary)
+        setOnClickListener{action()}
+    }
+    fun styleButton(button:Button,primary:Boolean=false){
+        val bgColor=if(primary)accent else raised
+        val color=if(primary)accentInk else text
+        val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf())
+        val backgrounds=android.graphics.drawable.StateListDrawable().apply{
+            addState(states[0],shape(0xff1b2736.toInt(),12))
+            addState(states[1],shape(bgColor,12))
+        }
+        button.background=RippleDrawable(ColorStateList.valueOf(0x22ffffff),backgrounds,shape(Color.WHITE,12))
+        button.setTextColor(ColorStateList(states,intArrayOf(0xff69798b.toInt(),color)))
+    }
+    fun addWeight(row:LinearLayout,child:View,weight:Float=1f,margin:Int=5){
+        row.addView(child,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,weight).apply{
+            marginStart=if(row.childCount==0)0 else dp(margin)
+        })
+    }
+    fun field(view:EditText):EditText=view.apply{
+        background=shape(bg,12,line)
+        setTextColor(text);setHintTextColor(0xff8293a8.toInt())
+        setPadding(dp(12),dp(11),dp(12),dp(11));minHeight=dp(46)
+        textSize=14f
+    }
+    fun spinner(values:List<String>):Spinner=Spinner(context,Spinner.MODE_DROPDOWN).apply{
+        background=ripple(raised,12,line)
+        minimumHeight=dp(46)
+        setPopupBackgroundDrawable(shape(surface,12,line))
+        adapter=object:ArrayAdapter<String>(context,android.R.layout.simple_spinner_item,values){
+            override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=
+                (convertView as? TextView?:label("",13f,MobileUi.text,true)).apply{
+                    text=getItem(position).orEmpty()+"  ▾"
+                    gravity=Gravity.CENTER;maxLines=1;setPadding(dp(8),dp(10),dp(8),dp(10))
+                }
+            override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=
+                (convertView as? TextView?:label("",14f)).apply{
+                    text=getItem(position);setTextColor(MobileUi.text);setPadding(dp(16),dp(14),dp(16),dp(14))
+                }
+        }
+    }
+    fun platformMark(p:Platform)=label(p.label.take(2),12f,platformColor(p),true).apply{
+        gravity=Gravity.CENTER
+        background=shape((platformColor(p) and 0x00ffffff) or 0x22000000,10)
+        contentDescription=p.label
+    }
+    fun icon(id:Int,color:Int=muted)=ImageView(context).apply{
+        setImageResource(id);setColorFilter(color);scaleType=ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    fun section(value:String,description:String?=null):LinearLayout=column().apply{
+        addView(label(value,21f,text,true))
+        description?.let{addView(gap(6));addView(label(it,12f,muted))}
+    }
+    fun setting(title:String,description:String,action:()->Unit):LinearLayout=row().apply{
+        background=ripple(surface,14,line);setPadding(dp(14),dp(12),dp(14),dp(12));minimumHeight=dp(68)
+        val texts=column()
+        texts.addView(label(title,15f,text,true));texts.addView(gap(6));texts.addView(label(description,12f,muted))
+        addView(texts,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+        addView(label("›",24f,muted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),ViewGroup.LayoutParams.MATCH_PARENT))
+        isClickable=true;isFocusable=true;setOnClickListener{action()}
+    }
+}

@@ -1,0 +1,17 @@
+<resources>
+    <style name="Theme.YourOwnLive" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#61E3C2</item>
+        <item name="android:colorControlActivated">#61E3C2</item>
+        <item name="android:colorControlNormal">#A2B1C3</item>
+        <item name="android:textColorPrimary">#EDF3FA</item>
+        <item name="android:textColorSecondary">#A2B1C3</item>
+        <item name="android:windowBackground">#0D131D</item>
+        <item name="android:statusBarColor">#0D131D</item>
+        <item name="android:navigationBarColor">#0D131D</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

@@ -6,12 +6,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
-data class DiscoverRoom(val room:Room,val title:String,val anchor:String)
+data class DiscoverRoom(val room:Room,val title:String,val anchor:String,val cover:String="")
 object Discovery {
     private fun array(a:JSONArray?)=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
     private fun clean(s:String)=s.replace(Regex("<[^>]{1,100}>"),"").trim().take(100)
-    private fun item(platform:Platform,id:String,title:String,anchor:String):DiscoverRoom?=
-        runCatching{DiscoverRoom(RoomInput.parse(id,platform),clean(title),clean(anchor))}.getOrNull()?.takeIf{it.room.platform==platform&&it.room.id.all(Char::isDigit)}
+    private fun item(platform:Platform,id:String,title:String,anchor:String,cover:String=""):DiscoverRoom?=
+        runCatching{DiscoverRoom(RoomInput.parse(id,platform),clean(title),clean(anchor),cover.take(4096))}.getOrNull()?.takeIf{it.room.platform==platform&&it.room.id.all(Char::isDigit)}
     private fun get(url:String,params:Map<String,String>,referer:String):JSONObject{
         val target=url.toHttpUrl().newBuilder().apply{params.forEach{(k,v)->addQueryParameter(k,v)}}.build()
         val request=Request.Builder().url(target).header("User-Agent",LiveResolver.UA).header("Referer",referer).build()
@@ -40,12 +40,12 @@ object Discovery {
                     val json=LiveResolver.json("https://api.live.bilibili.com/xlive/web-interface/v1/second/getListByArea?"+query,ref)
                     requireCode(json)
                     val list=json.optJSONObject("data")?.optJSONArray("list")?:error("推荐列表格式已变更")
-                    array(list).mapNotNull{item(platform,it.optString("roomid"),it.optString("title"),it.optString("uname"))}
+                    array(list).mapNotNull{item(platform,it.optString("roomid"),it.optString("title"),it.optString("uname"),it.optString("cover"))}
                 }else{
                     val json=get("https://api.bilibili.com/x/web-interface/search/type",mapOf("search_type" to "live","keyword" to q,"page" to page.toString(),"highlight" to "0","cover_type" to "user_cover"),"https://search.bilibili.com/")
                     requireCode(json)
                     val list=json.optJSONObject("data")?.optJSONObject("result")?.optJSONArray("live_room")
-                    array(list).mapNotNull{item(platform,it.optString("roomid"),it.optString("title"),it.optString("uname"))}
+                    array(list).mapNotNull{item(platform,it.optString("roomid"),it.optString("title"),it.optString("uname"),it.optString("cover"))}
                 }
             }
             Platform.DOUYU->{
@@ -55,18 +55,18 @@ object Discovery {
                 requireCode(json,"error")
                 val data=json.optJSONObject("data")?:error("斗鱼未返回列表")
                 val list=data.optJSONArray(if(q.isBlank())"rl" else "relateShow")?:error("斗鱼列表格式已变更")
-                array(list).filter{q.isNotBlank()||it.optInt("type",1)==1}.mapNotNull{item(platform,it.optString("rid"),it.optString(if(q.isBlank())"rn" else "roomName"),it.optString(if(q.isBlank())"nn" else "nickName"))}
+                array(list).filter{q.isNotBlank()||it.optInt("type",1)==1}.mapNotNull{item(platform,it.optString("rid"),it.optString(if(q.isBlank())"rn" else "roomName"),it.optString(if(q.isBlank())"nn" else "nickName"),it.optString(if(q.isBlank())"rs16" else "roomSrc"))}
             }
             Platform.HUYA->{
                 val ref="https://www.huya.com/"
                 if(q.isBlank()){
                     val j=get(ref+"cache.php",mapOf("m" to "LiveList","do" to "getLiveListByPage","tagAll" to "0","page" to page.toString()),ref)
                     val list=j.optJSONObject("data")?.optJSONArray("datas")?:error("虎牙推荐列表不可用")
-                    array(list).mapNotNull{item(platform,it.optString("profileRoom"),it.optString("introduction").ifBlank{it.optString("roomName")},it.optString("nick"))}
+                    array(list).mapNotNull{item(platform,it.optString("profileRoom"),it.optString("introduction").ifBlank{it.optString("roomName")},it.optString("nick"),it.optString("screenshot"))}
                 }else{
                     val j=get("https://search.cdn.huya.com/",mapOf("m" to "Search","do" to "getSearchContent","q" to q,"uid" to "0","v" to "4","typ" to "-5","livestate" to "0","rows" to "20","start" to ((page-1)*20).toString()),ref)
                     val list=j.optJSONObject("response")?.optJSONObject("3")?.optJSONArray("docs")?:error("虎牙搜索列表不可用")
-                    array(list).mapNotNull{item(platform,it.optString("room_id"),it.optString("game_introduction").ifBlank{it.optString("game_roomName")},it.optString("game_nick"))}
+                    array(list).mapNotNull{item(platform,it.optString("room_id"),it.optString("game_introduction").ifBlank{it.optString("game_roomName")},it.optString("game_nick"),it.optString("game_screenshot"))}
                 }
             }
             Platform.DOUYIN->{
@@ -77,7 +77,7 @@ object Discovery {
                     val j=LiveResolver.json(ref+"webcast/web/partition/detail/room/v2/?"+query+"&a_bogus="+LiveResolver.enc(DouyinSigner.sign(query,LiveResolver.UA)),ref)
                     requireCode(j,"status_code")
                     val list=j.optJSONObject("data")?.optJSONArray("data")?:error("抖音推荐接口不可用")
-                    array(list).mapNotNull{n->val room=n.optJSONObject("room")?:return@mapNotNull null;item(platform,n.optString("web_rid"),room.optString("title"),room.optJSONObject("owner")?.optString("nickname")?:"")}
+                    array(list).mapNotNull{n->val room=n.optJSONObject("room")?:return@mapNotNull null;item(platform,n.optString("web_rid"),room.optString("title"),room.optJSONObject("owner")?.optString("nickname")?:"",room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty())}
                 }else{
                     val j=get("https://www.douyin.com/aweme/v1/web/live/search/",mapOf("device_platform" to "webapp","aid" to "6383","channel" to "channel_pc_web","search_channel" to "aweme_live","keyword" to q,"offset" to ((page-1)*10).toString(),"count" to "10"),"https://www.douyin.com/")
                     requireCode(j,"status_code")
@@ -85,7 +85,7 @@ object Discovery {
                     array(list).mapNotNull{n->
                         val room=runCatching{JSONObject(n.optJSONObject("lives")?.optString("rawdata").orEmpty())}.getOrNull()?:return@mapNotNull null
                         val owner=room.optJSONObject("owner")?:return@mapNotNull null
-                        item(platform,owner.optString("web_rid"),room.optString("title"),owner.optString("nickname"))
+                        item(platform,owner.optString("web_rid"),room.optString("title"),owner.optString("nickname"),room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty())
                     }
                 }
             }
