@@ -73,9 +73,8 @@ jobs:
         shell: bash
         run: |
           if [ -z "$SIGNING_BUNDLE" ]; then
-            echo "::notice::Configure ANDROID_SIGNING_BUNDLE to publish a signed release; debug APK is available."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Repository secret ANDROID_SIGNING_BUNDLE was not provided to the publish job. The debug artifact remains available."
+            exit 1
           fi
           if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
             sdk="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"

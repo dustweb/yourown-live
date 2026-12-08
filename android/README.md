@@ -18,3 +18,7 @@ Mobile share intent, platform-owned short-link redirects, explicit picture-in-pi
 
 ## 0.4 development
 Read-only guest Bilibili/Douyu/Huya chat with bounded decoding, heartbeat, reconnect and eight-message mobile chat panel. Douyin chat is not supported yet. Manual favorites status refresh supports four platforms, unknown is distinct from offline. Chat is stopped on background/room exit; PiP continues the video. Protocol and real-device verification pending.
+
+## 1.0.0-rc01 candidate
+Independent mobile milestone; not declared stable before device verification. In addition to 0.4: favorite alias/group/pin/search/live filter, JSON backup and merge with legacy migration, cumulative actual-playing statistics, double-tap landscape and vertical brightness/player-volume gestures, bounded playback timeout and re-resolution, Bilibili guest quality fallback. Update checks still target dustweb/yourown-live only. Three-provider read-only chat is experimental; Douyin chat, global provider search, account login, true background-audio service and HEVC-FLV remain outside this candidate. CI unit tests cannot replace live-platform/device verification.
+Release job now fails explicitly if the repository signing secret is unavailable. Never publish an unsigned APK as a release. Do not replace the signing identity.

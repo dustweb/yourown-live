@@ -56,16 +56,20 @@ object LiveResolver {
         val data=envelope.optJSONObject("data")?:error("B站房间查询失败："+envelope.optString("message"))
         if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
         val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
-        val params=sortedMapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","qn" to "10000","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to "0","dolby" to "5","panorama" to "1","ptype" to "8")
+        val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to "0","dolby" to "5","panorama" to "1","ptype" to "8")
         val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
-        val raw=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
-        val signed=raw.length>=64
-        if(signed)params["wts"]=(System.currentTimeMillis()/1000).toString()
-        val q=params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
-        val query=if(signed)q+"&w_rid="+md5(q+wbi.map{raw[it]}.joinToString("").take(32)) else q
-        val response=json("https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+query,ref)
-        check(response.optInt("code",-1)==0){"B站拉流失败："+response.optString("message")}
-        val play=response.optJSONObject("data")?.optJSONObject("playurl_info")?.optJSONObject("playurl")?:error("B站未返回直播流")
+        val key=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
+        var selected:JSONObject?=null
+        var message="B站未返回直播流"
+        for(qn in listOf("10000","400","150")){
+            if(Thread.currentThread().isInterrupted)throw InterruptedException()
+            val query=wbiQuery(params+("qn" to qn),key)
+            val response=runCatching{json("https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+query,ref)}.getOrNull()?:continue
+            if(response.optInt("code",-1)!=0){message="B站拉流失败："+response.optString("message");continue}
+            val play=response.optJSONObject("data")?.optJSONObject("playurl_info")?.optJSONObject("playurl")?:continue
+            if((play.optJSONArray("stream")?.length()?:0)>0){selected=play;break}
+        }
+        val play=selected?:error(message)
         val streams=mutableListOf<Pair<Int,Stream>>()
         for(st in items(play.optJSONArray("stream")))for(fmt in items(st.optJSONArray("format"))){
             val format=fmt.optString("format_name")
