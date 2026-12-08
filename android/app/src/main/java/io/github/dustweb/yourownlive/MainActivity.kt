@@ -12,6 +12,9 @@ import java.io.File
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
+import android.view.Gravity
+import androidx.media3.common.C
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -122,6 +125,11 @@ class MainActivity:Activity(){
     private var stallTimeout:Runnable?=null
     private var retryTimeout:Runnable?=null
     private var playerVolume=1f
+    private var voiceOnly=false
+    private lateinit var voiceStage:LinearLayout
+    private lateinit var voiceTitle:TextView
+    private lateinit var voicePause:Button
+    private lateinit var voiceToggle:Button
     private var watchingSince=0L
     private val history=WatchHistory()
     private val watchTick=object:Runnable{
@@ -172,6 +180,14 @@ class MainActivity:Activity(){
         danmakuOptions=loadDanmakuOptions()
         danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
         playerFrame.addView(danmakuView,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
+        voiceStage=column().apply{gravity=Gravity.CENTER;setBackgroundColor(Color.rgb(28,33,42));visibility=View.GONE;setPadding(dp(12),dp(8),dp(12),dp(8))}
+        voiceStage.addView(label("♫  语音直播",22f))
+        voiceTitle=label("",15f).apply{gravity=Gravity.CENTER;maxLines=2}
+        voiceStage.addView(voiceTitle)
+        voicePause=button("暂停"){player?.let{if(it.playWhenReady)it.pause()else it.play()}}
+        voiceStage.addView(voicePause)
+        voiceStage.addView(button("恢复画面"){toggleVoice()})
+        playerFrame.addView(voiceStage,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(playerFrame,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220)))
         installGestures()
         status=label("输入直播间链接开始播放");root.addView(status)
@@ -184,6 +200,8 @@ class MainActivity:Activity(){
         add(extraControls,button("分享直播间"){shareRoom()})
         chatToggle=button("弹幕"){toggleChat()}
         add(extraControls,chatToggle)
+        voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE}
+        add(extraControls,voiceToggle)
         root.addView(extraControls)
         chatBox=column().apply{visibility=View.GONE}
         chatStatus=label("实时聊天",12f);chatText=label("",12f).apply{maxLines=8}
@@ -216,7 +234,7 @@ class MainActivity:Activity(){
         val scroll=ScrollView(this);list=column();scroll.addView(list)
         lower.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
         root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        setContentView(root);load();render();history.restore(getPreferences(MODE_PRIVATE).getString("watchHistory","{}").orEmpty());chatHandler.postDelayed(watchTick,10_000);receiveShare(intent)
+        setContentView(root);load();render();LiveReminders.sync(this);history.restore(getPreferences(MODE_PRIVATE).getString("watchHistory","{}").orEmpty());chatHandler.postDelayed(watchTick,10_000);receiveShare(intent)
     }
     override fun onNewIntent(intent:Intent){
         super.onNewIntent(intent)
@@ -224,6 +242,12 @@ class MainActivity:Activity(){
         receiveShare(intent)
     }
     private fun receiveShare(intent:Intent?){
+        if(intent?.action==LiveReminders.ACTION){
+            val room=runCatching{RoomInput.parse(intent.getStringExtra("id").orEmpty(),Platform.valueOf(intent.getStringExtra("platform").orEmpty()))}.getOrNull()
+            if(room!=null&&room in favorites)open(room)
+            intent.action=null
+            return
+        }
         if(intent?.action==Intent.ACTION_SEND){
             val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             if(text.isNotBlank()){
@@ -261,6 +285,7 @@ class MainActivity:Activity(){
     }
     private fun enterPip(){
         if(player==null){status.text="请先开始播放";return}
+        if(voiceOnly){status.text="语音模式请使用后台听直播，或先恢复画面";return}
         if(!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){status.text="设备不支持画中画";return}
         val params=PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()
         runCatching{enterPictureInPictureMode(params)}.onFailure{status.text="画中画不可用，请检查系统权限"}
@@ -332,9 +357,44 @@ class MainActivity:Activity(){
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
     private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu();5->openDual();6->loginMenu()}
+        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面")){_,i->
+            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice()}
         }.show()
+    }
+    private fun reminderMenu(){
+        val on=LiveReminders.enabled(this)
+        AlertDialog.Builder(this).setTitle("主播开播提醒")
+            .setMessage("当前："+if(on)"已启用\n仅提醒已勾选的收藏；首次查询建立基准，确认由未开播变为开播时通知。系统约每30分钟调度一次，可能延后；每次最多查询6个主播，轮换检查。小红书需要已知场次号，不能自动发现下一场直播。" else "未启用\n启用后，在收藏的管理中勾选开播提醒。需要系统通知权限；不保证实时。")
+            .setPositiveButton(if(on)"关闭" else "启用"){_,_->
+                if(on){LiveReminders.setEnabled(this,false);status.text="开播提醒已关闭"}
+                else if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),420)
+                }else enableReminders()
+            }.setNegativeButton("取消",null).show()
+    }
+    private fun enableReminders(){
+        if(!LiveReminders.permitted(this)){status.text="请先在系统设置允许通知";return}
+        LiveReminders.setEnabled(this,true)
+        status.text=if(LiveReminders.sync(this))"开播提醒已启用，实际执行时间由系统决定" else "已启用；请在收藏管理中勾选开播提醒，或检查通知权限"
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==420){if(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)enableReminders()else status.text="未授权通知，开播提醒未启用"}
+    }
+    private fun toggleVoice(){
+        val p=player
+        if(p==null){status.text="请先开始播放";return}
+        voiceOnly=!voiceOnly
+        applyVoice(p)
+    }
+    private fun applyVoice(p:ExoPlayer){
+        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly).build()
+        voiceToggle.text=if(voiceOnly)"恢复画面" else "语音模式"
+        voiceToggle.visibility=if(current?.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
+        voiceTitle.text=result?.anchor?.ifBlank{result?.title.orEmpty()}?:result?.title.orEmpty()
+        voiceStage.visibility=if(voiceOnly)View.VISIBLE else View.GONE
+        voicePause.text=if(p.playWhenReady)"暂停" else "继续"
+        if(voiceOnly)video.hideController()
     }
     private fun officialMenu(){
         val platforms=Platform.entries.filter{it!=Platform.DIRECT}
@@ -532,8 +592,10 @@ class MainActivity:Activity(){
         task?.cancel(true);val ticket=++generation
         release()
         if(!automatic)refreshAttempts=0
+        if(current!=r)voiceOnly=false
         lineAttempts=0
         current=r;result=null;index=0
+        voiceToggle.visibility=if(r.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
         if(chatEnabled)startChat(r)
         platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
         status.text="正在解析 "+r.platform.label
@@ -561,10 +623,13 @@ class MainActivity:Activity(){
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
         val p=ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
         p.setAudioAttributes(AudioAttributes.DEFAULT,true);p.setHandleAudioBecomingNoisy(true);p.volume=playerVolume
-        player=p;video.player=p
+        player=p;video.player=p;applyVoice(p)
         val item=MediaItem.Builder().setUri(stream.url).apply{if(stream.hls)setMimeType(MimeTypes.APPLICATION_M3U8)}.build()
         status.text=r.title+" · "+stream.label+" · 连接中"
         p.addListener(object:Player.Listener{
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
+                if(player===p)voicePause.text=if(playWhenReady)"暂停" else "继续"
+            }
             override fun onIsPlayingChanged(isPlaying:Boolean){
                 if(player!==p)return
                 recordWatch()
@@ -675,7 +740,7 @@ class MainActivity:Activity(){
         items.forEach{favorites.add(it.room);favoriteDetails[it.room]=it}
     }
     private fun favoriteItems()=favorites.map{favoriteDetails[it]?:Favorite(it)}
-    private fun save(){getPreferences(MODE_PRIVATE).edit().putString("favorites",FavoriteStore.encode(favoriteItems())).apply()}
+    private fun save(){getPreferences(MODE_PRIVATE).edit().putString("favorites",FavoriteStore.encode(favoriteItems())).apply();LiveReminders.sync(this)}
     private fun render(){
         list.removeAllViews()
         val keyword=favoriteFilter.text.toString().trim()
@@ -708,9 +773,10 @@ class MainActivity:Activity(){
         val alias=EditText(this).apply{hint="主播备注";setText(old.alias);isSingleLine=true}
         val group=EditText(this).apply{hint="分组名称";setText(old.group);isSingleLine=true}
         val pin=CheckBox(this).apply{text="置顶";isChecked=old.pinned}
-        fields.addView(alias);fields.addView(group);fields.addView(pin)
+        val remind=CheckBox(this).apply{text="开播提醒";isChecked=old.notifyOnLive}
+        fields.addView(alias);fields.addView(group);fields.addView(pin);fields.addView(remind)
         AlertDialog.Builder(this).setTitle("管理收藏").setView(fields)
-            .setPositiveButton("保存"){_,_->favoriteDetails[room]=old.copy(alias=alias.text.toString().trim().take(48),group=group.text.toString().trim().take(32),pinned=pin.isChecked);save();render()}
+            .setPositiveButton("保存"){_,_->favoriteDetails[room]=old.copy(alias=alias.text.toString().trim().take(48),group=group.text.toString().trim().take(32),pinned=pin.isChecked,notifyOnLive=remind.isChecked);save();render();if(remind.isChecked&&!LiveReminders.enabled(this))status.text="请在设置中启用开播提醒"}
             .setNeutralButton("删除"){_,_->AlertDialog.Builder(this).setTitle("删除此收藏？").setPositiveButton("删除"){_,_->favorites.remove(room);favoriteDetails.remove(room);roomStates.remove(room);save();render()}.setNegativeButton("取消",null).show()}
             .setNegativeButton("取消",null).show()
     }
@@ -772,6 +838,7 @@ class MainActivity:Activity(){
         stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
         retryTimeout?.let{chatHandler.removeCallbacks(it)};retryTimeout=null
         val old=player;player=null;video.player=null;old?.release()
+        if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
     }
     override fun onStop(){super.onStop();if(isInPictureInPictureMode){stopChat();chatToggle.text="弹幕";return};stopChat();chatToggle.text="弹幕";++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
     override fun onDestroy(){++discoveryGeneration;discoveryDialog?.dismiss();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}

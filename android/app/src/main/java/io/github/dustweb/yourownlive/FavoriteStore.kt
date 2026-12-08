@@ -3,7 +3,7 @@ package io.github.dustweb.yourownlive
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Favorite(val room:Room,val alias:String="",val group:String="",val pinned:Boolean=false,val hostId:String="")
+data class Favorite(val room:Room,val alias:String="",val group:String="",val pinned:Boolean=false,val hostId:String="",val notifyOnLive:Boolean=false)
 
 object FavoriteStore {
     const val MAX=500
@@ -44,7 +44,7 @@ object FavoriteStore {
             require(platform!=Platform.DIRECT){"备份不能包含临时媒体直链"}
             val room=RoomInput.parse(item.getString("id"),platform)
             require(room.platform==platform&&!(platform==Platform.XIAOHONGSHU&&room.id=="home")){"平台和房间不一致"}
-            if(!out.containsKey(room))out[room]=Favorite(room,item.optString("alias").trim().take(48),item.optString("group").trim().take(32),item.optBoolean("pinned"),validHost(room,item.optString("hostId")))
+            if(!out.containsKey(room))out[room]=Favorite(room,item.optString("alias").trim().take(48),item.optString("group").trim().take(32),item.optBoolean("pinned"),validHost(room,item.optString("hostId")),item.optBoolean("notifyOnLive",false))
         }
         return out.values.toList()
     }
@@ -53,7 +53,7 @@ object FavoriteStore {
         val array=JSONArray()
         favorites.forEach{f->
             require(f.room.platform!=Platform.DIRECT)
-            array.put(JSONObject().put("platform",f.room.platform.name).put("id",f.room.id).put("alias",f.alias.take(48)).put("group",f.group.take(32)).put("pinned",f.pinned).put("hostId",validHost(f.room,f.hostId)))
+            array.put(JSONObject().put("platform",f.room.platform.name).put("id",f.room.id).put("alias",f.alias.take(48)).put("group",f.group.take(32)).put("pinned",f.pinned).put("hostId",validHost(f.room,f.hostId)).put("notifyOnLive",f.notifyOnLive))
         }
         return JSONObject().put("schema",1).put("favorites",array).toString()
     }
