@@ -17,8 +17,8 @@ import kotlin.random.Random
 data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap())
 data class Resolved(val title:String,val streams:List<Stream>)
 object LiveResolver {
-    private const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-    private const val MOBILE="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    internal const val MOBILE="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
     private val jar=mutableMapOf<String,Cookie>()
     val client=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS)
         .cookieJar(object:CookieJar{
@@ -29,7 +29,7 @@ object LiveResolver {
             @Synchronized override fun loadForRequest(url:HttpUrl)=jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}
         }).build()
     private fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
-    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
+    internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
         val request=Request.Builder().url(url).header("Referer",ref).header("User-Agent",ua).build()
         return client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().newCall(request).execute().use{
@@ -37,7 +37,7 @@ object LiveResolver {
             it.body?.string()?:error("响应为空")
         }
     }
-    private fun json(url:String,ref:String,ua:String=UA)=JSONObject(get(url,ref,ua))
+    internal fun json(url:String,ref:String,ua:String=UA)=JSONObject(get(url,ref,ua))
     private fun items(a:JSONArray?)=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
     private fun https(s:String)=s.replaceFirst(Regex("^http:",RegexOption.IGNORE_CASE),"https:")
     private fun valid(s:String)=s.toHttpUrlOrNull()?.isHttps==true
@@ -81,9 +81,42 @@ object LiveResolver {
         check(streams.isNotEmpty()){"未发现可用 H.264 非加密直播流"}
         return Resolved(data.optString("title","B站直播"),streams.sortedByDescending{it.first}.map{it.second}.distinctBy{it.url})
     }
+    internal fun huyaRoomId(id:String):String {
+        val ref="https://m.huya.com/"
+        return if(id.all{it.isDigit()})id else Regex(""""(?:lProfileRoom|lp)"\s*:\s*(\d+)""").find(get(ref+enc(id),ref,MOBILE))?.groupValues?.get(1)?:id
+    }
+    internal fun wbiQuery(values:Map<String,String>,key:String):String{
+        val params=values.toSortedMap()
+        if(key.length>=64)params["wts"]=(System.currentTimeMillis()/1000).toString()
+        val q=params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value.replace(Regex("[!'()*]"),""))}
+        return if(key.length>=64)q+"&w_rid="+md5(q+wbi.map{key[it]}.joinToString("").take(32)) else q
+    }
+    data class RoomStatus(val title:String,val live:Boolean?)
+    fun roomStatus(r:Room):RoomStatus {
+        val ref=r.page()
+        return when(r.platform){
+            Platform.BILIBILI->{
+                val d=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),ref).optJSONObject("data")?:error("房间信息不可用")
+                RoomStatus(d.optString("title"),if(d.has("live_status"))d.optInt("live_status")==1 else null)
+            }
+            Platform.HUYA->{
+                val d=json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(huyaRoomId(r.id)),"https://m.huya.com/",MOBILE).optJSONObject("data")?:error("房间信息不可用")
+                RoomStatus(d.optJSONObject("profileInfo")?.optString("nick")?:"",when(d.optString("liveStatus")){"ON"->true;"OFF"->false;else->null})
+            }
+            Platform.DOUYU->{
+                val d=json("https://www.douyu.com/betard/"+enc(r.id),ref).optJSONObject("room")?:error("房间信息不可用")
+                RoomStatus(d.optString("nickname"),if(d.has("show_status"))d.optInt("show_status")==1 else null)
+            }
+            Platform.DOUYIN->{
+                val d=douyinRoom(r)
+                RoomStatus(d.optString("title"),if(d.has("status"))d.optInt("status")==2 else null)
+            }
+            Platform.DIRECT->RoomStatus("",null)
+        }
+    }
     private fun huya(r:Room):Resolved{
         val ref="https://m.huya.com/"
-        val rid=if(r.id.all{it.isDigit()})r.id else Regex(""""(?:lProfileRoom|lp)"\s*:\s*(\d+)""").find(get(ref+enc(r.id),ref,MOBILE))?.groupValues?.get(1)?:r.id
+        val rid=huyaRoomId(r.id)
         val data=json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(rid),ref,MOBILE).optJSONObject("data")?:error("虎牙房间查询失败")
         check(data.optString("liveStatus")=="ON"){"主播未开播或平台未返回开播状态"}
         val stream=data.optJSONObject("stream")?:error("虎牙未返回直播流")
@@ -157,7 +190,7 @@ object LiveResolver {
         check(list.isNotEmpty()){"斗鱼未发现可用 HTTPS 流"}
         return Resolved(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播",list.distinctBy{it.url})
     }
-    private fun douyin(r:Room):Resolved{
+    private fun douyinRoom(r:Room):JSONObject{
         val ref=r.page()
         val query="aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=136.0.0.0&web_rid="+enc(r.id)
         // Anonymous session only. Do not reuse or import logged-in accounts.
@@ -169,6 +202,11 @@ object LiveResolver {
         val root=json("https://live.douyin.com/webcast/room/web/enter/?"+query+"&a_bogus="+enc(signature),ref)
         check(root.optInt("status_code",0)==0){"抖音平台返回错误 "+root.optInt("status_code")}
         val room=root.optJSONObject("data")?.optJSONArray("data")?.optJSONObject(0)?:error("抖音未返回房间信息")
+        return room
+    }
+    private fun douyin(r:Room):Resolved{
+        val ref=r.page()
+        val room=douyinRoom(r)
         check(room.optInt("status")==2){"主播未开播"}
         val stream=room.optJSONObject("stream_url")?:error("抖音未返回流地址")
         val pull=stream.optJSONObject("live_core_sdk_data")?.optJSONObject("pull_data")

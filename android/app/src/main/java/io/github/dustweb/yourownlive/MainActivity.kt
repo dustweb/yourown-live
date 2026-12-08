@@ -9,6 +9,10 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -33,6 +37,40 @@ class MainActivity:Activity(){
     private val executor=Executors.newSingleThreadExecutor()
     private val updateExecutor=Executors.newSingleThreadExecutor()
     private var checkingUpdate=false
+    private val chatHandler=Handler(Looper.getMainLooper())
+    private val chatQueue=ConcurrentLinkedQueue<ChatMessage>()
+    private val chatSize=AtomicInteger(0)
+    private val chatHistory=ArrayDeque<String>()
+    private var chat:ChatSession?=null
+    @Volatile private var chatGeneration=0
+    @Volatile private var chatEnabled=false
+    private lateinit var chatBox:LinearLayout
+    private lateinit var chatText:TextView
+    private lateinit var chatStatus:TextView
+    private lateinit var chatToggle:Button
+    private val statusExecutor=Executors.newSingleThreadExecutor()
+    private val roomStates=mutableMapOf<Room,LiveResolver.RoomStatus>()
+    private var refreshing=false
+    private var statusTicket=0
+    private var refreshTask:Future<*>?=null
+    private lateinit var refreshButton:Button
+    private val chatFlush=object:Runnable{
+        override fun run(){
+            if(!chatEnabled)return
+            var changed=false
+            repeat(40){
+                val m=chatQueue.poll()?:return@repeat
+                chatSize.decrementAndGet()
+                val user=m.user.take(40)
+                val text=m.text.replace('\n',' ').take(180)
+                chatHistory.addLast(if(user.isBlank())text else user+"："+text)
+                while(chatHistory.size>8)chatHistory.removeFirst()
+                changed=true
+            }
+            if(changed)chatText.text=chatHistory.joinToString("\n")
+            chatHandler.postDelayed(this,500)
+        }
+    }
     private var inputRequest=0
     private var shortTask:Future<*>?=null
     private lateinit var controls:LinearLayout
@@ -92,8 +130,19 @@ class MainActivity:Activity(){
         extraControls=row()
         add(extraControls,button("画中画"){enterPip()})
         add(extraControls,button("分享直播间"){shareRoom()})
+        chatToggle=button("弹幕"){toggleChat()}
+        add(extraControls,chatToggle)
         root.addView(extraControls)
-        lower=column();lower.addView(label("我的收藏",17f))
+        chatBox=column().apply{visibility=View.GONE}
+        chatStatus=label("实时聊天",12f);chatText=label("",12f).apply{maxLines=8}
+        chatBox.addView(chatStatus);chatBox.addView(chatText)
+        root.addView(chatBox)
+        lower=column()
+        val favoriteHeader=row()
+        favoriteHeader.addView(label("我的收藏",17f),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+        refreshButton=button("刷新开播"){refreshFavorites()}
+        favoriteHeader.addView(refreshButton)
+        lower.addView(favoriteHeader)
         val scroll=ScrollView(this);list=column();scroll.addView(list)
         lower.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
         root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
@@ -150,11 +199,56 @@ class MainActivity:Activity(){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         val show=if(inPictureInPictureMode)View.GONE else View.VISIBLE
         status.visibility=show;controls.visibility=show;extraControls.visibility=show
+        chatBox.visibility=if(inPictureInPictureMode||wide||!chatEnabled)View.GONE else View.VISIBLE
         top.visibility=if(inPictureInPictureMode||wide)View.GONE else View.VISIBLE
         lower.visibility=top.visibility
         video.useController=!inPictureInPictureMode
         if(inPictureInPictureMode)video.hideController()
         video.layoutParams=if(inPictureInPictureMode||wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
+    }
+    private fun toggleChat(){
+        val room=current
+        if(chatEnabled){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
+        if(room==null||room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA)){
+            status.text="请先打开B站、斗鱼或虎牙直播间；抖音弹幕暂未支持"
+            return
+        }
+        chatEnabled=true;chatToggle.text="关闭弹幕";startChat(room)
+    }
+    private fun startChat(room:Room){
+        clearChat()
+        if(!chatEnabled)return
+        if(room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA)){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
+        val ticket=++chatGeneration
+        chatBox.visibility=if(isInPictureInPictureMode||wide)View.GONE else View.VISIBLE
+        chatStatus.text="连接弹幕中";chatText.text=""
+        chat=ChatSession(room,{s->runOnUiThread{if(ticket==chatGeneration&&chatEnabled&&!isDestroyed)chatStatus.text=s}},{m->
+            if(ticket==chatGeneration&&chatEnabled){
+                if(chatSize.incrementAndGet()<=160)chatQueue.offer(m)else chatSize.decrementAndGet()
+            }
+        }).also{it.start()}
+        chatHandler.post(chatFlush)
+    }
+    private fun clearChat(){
+        ++chatGeneration;chat?.close();chat=null
+        chatHandler.removeCallbacks(chatFlush);chatQueue.clear();chatSize.set(0);chatHistory.clear()
+    }
+    private fun stopChat(){chatEnabled=false;clearChat();chatBox.visibility=View.GONE}
+    private fun refreshFavorites(){
+        if(refreshing||favorites.isEmpty())return
+        refreshing=true;refreshButton.isEnabled=false
+        val ticket=++statusTicket
+        val snapshot=favorites.toList()
+        refreshTask=statusExecutor.submit{
+            for(r in snapshot){
+                if(Thread.currentThread().isInterrupted)break
+                val state=runCatching{LiveResolver.roomStatus(r)}.getOrDefault(LiveResolver.RoomStatus("",null))
+                runOnUiThread{if(ticket==statusTicket&&!isDestroyed&&r in favorites){roomStates[r]=state;render()}}
+            }
+            runOnUiThread{
+                if(ticket==statusTicket&&!isDestroyed){refreshing=false;refreshButton.isEnabled=true}
+            }
+        }
     }
     private fun checkUpdate(){
         if(checkingUpdate)return
@@ -180,6 +274,7 @@ class MainActivity:Activity(){
     private fun open(r:Room){
         task?.cancel(true);val ticket=++generation
         current=r;result=null;index=0;release()
+        if(chatEnabled)startChat(r)
         platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
         status.text="正在解析 "+r.platform.label
         task=executor.submit{
@@ -230,14 +325,23 @@ class MainActivity:Activity(){
     private fun render(){
         list.removeAllViews()
         if(favorites.isEmpty())list.addView(label("暂无收藏"))
-        favorites.forEach{r->val line=row();add(line,button(r.platform.label+" · "+r.id){open(r)});line.addView(button("删除"){favorites.remove(r);save();render()});list.addView(line)}
+        favorites.sortedBy{when(roomStates[it]?.live){true->0;false->2;null->1}}.forEach{r->
+            val state=roomStates[r]
+            val suffix=when(state?.live){true->"直播中";false->"未开播";null->"待确认"}
+            val title=state?.title?.takeIf{it.isNotBlank()}?.take(24)?:r.id
+            val line=row()
+            add(line,button(r.platform.label+" · "+title+" · "+suffix){open(r)})
+            line.addView(button("删除"){favorites.remove(r);roomStates.remove(r);save();render()})
+            list.addView(line)
+        }
     }
     private fun rotate(){
         wide=!wide;requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         top.visibility=if(wide)View.GONE else View.VISIBLE;lower.visibility=top.visibility
+        chatBox.visibility=if(wide||!chatEnabled)View.GONE else View.VISIBLE
         video.layoutParams=if(wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
     }
     private fun release(){val old=player;player=null;video.player=null;old?.release()}
-    override fun onStop(){super.onStop();if(isInPictureInPictureMode)return;++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onStop(){super.onStop();if(isInPictureInPictureMode){stopChat();chatToggle.text="弹幕";return};stopChat();chatToggle.text="弹幕";++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
+    override fun onDestroy(){stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
 }

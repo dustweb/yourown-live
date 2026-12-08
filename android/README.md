@@ -15,3 +15,6 @@ The check-update button queries only dustweb/yourown-live Android release tags a
 
 ## 0.3 development
 Mobile share intent, platform-owned short-link redirects, explicit picture-in-picture playback and share-room action. Short links that do not resolve to a supported live room fail with an explanation. PiP requires Android system support and user permission. No signed release from android-dev.
+
+## 0.4 development
+Read-only guest Bilibili/Douyu/Huya chat with bounded decoding, heartbeat, reconnect and eight-message mobile chat panel. Douyin chat is not supported yet. Manual favorites status refresh supports four platforms, unknown is distinct from offline. Chat is stopped on background/room exit; PiP continues the video. Protocol and real-device verification pending.

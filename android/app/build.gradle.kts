@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.dustweb.yourownlive"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.0-alpha01"
+        versionCode = 5
+        versionName = "0.4.0-alpha01"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,4 +27,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.mozilla:rhino:1.7.15")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
