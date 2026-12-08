@@ -1,5 +1,7 @@
 package io.github.dustweb.yourownlive
 import android.util.Base64
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -49,6 +51,10 @@ object LiveResolver {
         Platform.DOUYIN->douyin(r)
     }
     private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
+    @Volatile var preferHevcHls=false
+    private fun hevcHls():Boolean = preferHevcHls && runCatching{
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any{!it.isEncoder&&it.isHardwareAccelerated&&it.supportedTypes.any{type->type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC,true)}}
+    }.getOrDefault(false)
     private fun bili(r:Room):Resolved{
         val ref=r.page()
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
@@ -56,7 +62,7 @@ object LiveResolver {
         val data=envelope.optJSONObject("data")?:error("B站房间查询失败："+envelope.optString("message"))
         if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
         val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
-        val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to "0","dolby" to "5","panorama" to "1","ptype" to "8")
+        val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to (if(hevcHls())"0,1" else "0"),"dolby" to "5","panorama" to "1","ptype" to "8")
         val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
         val key=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
         var selected:JSONObject?=null
@@ -74,11 +80,12 @@ object LiveResolver {
         for(st in items(play.optJSONArray("stream")))for(fmt in items(st.optJSONArray("format"))){
             val format=fmt.optString("format_name")
             for(c in items(fmt.optJSONArray("codec"))){
-                if(c.optString("codec_name")!="avc"||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0)continue
+                val codec=c.optString("codec_name")
+                if((codec!="avc"&&!(codec=="hevc"&&format!="flv"&&hevcHls()))||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0||Regex("pq|hlg|2020",RegexOption.IGNORE_CASE).containsMatchIn(c.optJSONObject("video_color_info")?.optString("colorspace").orEmpty()))continue
                 val qn=c.optInt("current_qn")
                 for((i,line) in items(c.optJSONArray("url_info")).withIndex()){
                     val url=https(line.optString("host")+c.optString("base_url")+line.optString("extra"))
-                    if(valid(url))streams.add(qn to Stream(url,"画质 "+qn+" · "+format+" · 线路 "+(i+1),format!="flv",headers))
+                    if(valid(url))streams.add(qn to Stream(url,"画质 "+qn+" · "+codec+" · "+format+" · 线路 "+(i+1),format!="flv",headers))
                 }
             }
         }
@@ -227,8 +234,10 @@ object LiveResolver {
             for(side in listOf("main","backup")){
                 val n=node.optJSONObject(side)?:continue
                 val codec=runCatching{JSONObject(n.optString("sdk_params")).optString("VCodec")}.getOrDefault("")
-                if(Regex("265|hevc|bytevc1|av1",RegexOption.IGNORE_CASE).containsMatchIn(codec))continue
+                if(Regex("av1",RegexOption.IGNORE_CASE).containsMatchIn(codec))continue
+                val hevc=Regex("265|hevc|bytevc1",RegexOption.IGNORE_CASE).containsMatchIn(codec)
                 for(protocol in listOf("flv","hls")){
+                    if(hevc&&(protocol!="hls"||!hevcHls()))continue
                     val url=https(n.optString(protocol))
                     if(valid(url))out.add((levels[k]?:0) to Stream(url,(label[k]?:k)+" · "+side+" · "+protocol,protocol=="hls",headers))
                 }
