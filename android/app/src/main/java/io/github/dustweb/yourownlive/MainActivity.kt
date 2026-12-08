@@ -316,7 +316,11 @@ class MainActivity:Activity(){
             for(r in snapshot){
                 if(Thread.currentThread().isInterrupted)break
                 val state=runCatching{LiveResolver.roomStatus(r)}.getOrDefault(LiveResolver.RoomStatus("",null))
-                runOnUiThread{if(ticket==statusTicket&&!isDestroyed&&r in favorites){roomStates[r]=state;render()}}
+                runOnUiThread{if(ticket==statusTicket&&!isDestroyed&&r in favorites){
+                    roomStates[r]=state
+                    if(r.platform==Platform.XIAOHONGSHU)learnXhsHost(r,state.hostId,false)
+                    render()
+                }}
             }
             runOnUiThread{
                 if(ticket==statusTicket&&!isDestroyed){refreshing=false;refreshButton.isEnabled=true}
@@ -538,7 +542,15 @@ class MainActivity:Activity(){
             val found=runCatching{LiveResolver.resolve(r)}
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
-                found.onSuccess{result=it;lines.isEnabled=it.streams.size>1;play(0)}
+                found.onSuccess{
+                    result=it;lines.isEnabled=it.streams.size>1
+                    if(r.platform==Platform.XIAOHONGSHU){
+                        roomStates[r]=LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},true,it.hostId)
+                        learnXhsHost(r,it.hostId,true)
+                        render()
+                    }
+                    play(0)
+                }
                     .onFailure{status.text=it.message?:"解析失败"}
             }
         }
@@ -640,7 +652,18 @@ class MainActivity:Activity(){
         if(r.platform==Platform.DIRECT){status.text="暂不收藏带临时令牌的媒体直链";return}
         if(favorites.contains(r)){status.text="已收藏该直播间";return}
         if(favorites.size>=FavoriteStore.MAX){status.text="收藏已达上限";return}
-        favorites.add(r);favoriteDetails[r]=Favorite(r);save();render();status.text="已收藏 "+r.platform.label+" "+r.id
+        favorites.add(r)
+        val host=FavoriteStore.validHost(r,roomStates[r]?.hostId.orEmpty().ifBlank{if(current==r)result?.hostId.orEmpty() else ""})
+        favoriteDetails[r]=Favorite(r,hostId=host)
+        save();render();status.text="已收藏 "+r.platform.label+" "+r.id
+    }
+    private fun learnXhsHost(room:Room,host:String,allowRelink:Boolean){
+        val before=favoriteItems()
+        val after=FavoriteStore.updateXhsHost(before,room,host,allowRelink)
+        if(after==before)return
+        replaceFavorites(after)
+        roomStates.keys.retainAll(favorites.toSet()+listOfNotNull(current))
+        save()
     }
     private fun load(){
         runCatching{FavoriteStore.decode(getPreferences(MODE_PRIVATE).getString("favorites","[]").orEmpty())}
@@ -665,7 +688,7 @@ class MainActivity:Activity(){
         if(filtered.isEmpty())list.addView(label(if(favorites.isEmpty())"暂无收藏" else "没有符合筛选条件的收藏"))
         filtered.forEach{r->
             val f=favoriteDetails[r]?:Favorite(r);val state=roomStates[r]
-            val suffix=when(state?.live){true->"直播中";false->"未开播";null->"待确认"}
+            val suffix=if(state?.replay==true)"回放" else when(state?.live){true->"直播中";false->"未开播";null->"待确认"}
             val title=f.alias.takeIf{it.isNotBlank()}?:state?.title?.takeIf{it.isNotBlank()}?.take(24)?:r.id
             val group=f.group.takeIf{it.isNotBlank()}?.let{" · "+it}?:""
             val line=row()
@@ -687,7 +710,7 @@ class MainActivity:Activity(){
         val pin=CheckBox(this).apply{text="置顶";isChecked=old.pinned}
         fields.addView(alias);fields.addView(group);fields.addView(pin)
         AlertDialog.Builder(this).setTitle("管理收藏").setView(fields)
-            .setPositiveButton("保存"){_,_->favoriteDetails[room]=Favorite(room,alias.text.toString().trim().take(48),group.text.toString().trim().take(32),pin.isChecked);save();render()}
+            .setPositiveButton("保存"){_,_->favoriteDetails[room]=old.copy(alias=alias.text.toString().trim().take(48),group=group.text.toString().trim().take(32),pinned=pin.isChecked);save();render()}
             .setNeutralButton("删除"){_,_->AlertDialog.Builder(this).setTitle("删除此收藏？").setPositiveButton("删除"){_,_->favorites.remove(room);favoriteDetails.remove(room);roomStates.remove(room);save();render()}.setNegativeButton("取消",null).show()}
             .setNegativeButton("取消",null).show()
     }

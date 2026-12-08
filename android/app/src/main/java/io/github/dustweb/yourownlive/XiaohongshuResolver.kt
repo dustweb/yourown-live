@@ -19,6 +19,20 @@ object XiaohongshuResolver {
     private val rank=mapOf("ORIGIN" to 500,"OD" to 500,"UHD" to 450,"HD" to 400,"SD" to 250,"LD" to 150)
     private val labels=mapOf("ORIGIN" to "原画","OD" to "原画","UHD" to "蓝光","HD" to "原画","SD" to "高清","LD" to "标清")
     @Volatile private var limitedUntil=0L
+    private data class Cached(val meta:Meta,val until:Long)
+    private val recent=LinkedHashMap<String,Cached>()
+    private val cacheLock=Any()
+    private fun cacheKey(room:Room)=room.id
+    private fun cached(room:Room):Meta?=synchronized(cacheLock){
+        recent[cacheKey(room)]?.takeIf{it.until>System.currentTimeMillis()}?.meta
+    }
+    private fun cache(room:Room,meta:Meta){
+        if(meta.live==null)return
+        synchronized(cacheLock){
+            recent[cacheKey(room)]=Cached(meta,System.currentTimeMillis()+6000)
+            while(recent.size>100)recent.remove(recent.keys.first())
+        }
+    }
     data class Meta(val title:String,val anchor:String,val hostId:String,val live:Boolean?,val replay:Boolean,val streams:List<Stream>,val fallback:String?,val error:String="")
     internal fun parseInitialState(html:String):JSONObject?{
         val marker=Regex("window\\.__INITIAL_STATE__\\s*=\\s*\\{").find(html)?:return null
@@ -129,7 +143,7 @@ object XiaohongshuResolver {
                 check(response.isSuccessful){"小红书 HTTP "+response.code}
                 val source=response.body?.source()?:error("无直播页内容")
                 require(!source.request(1_500_001)){"直播页数据过大"}
-                return parseMeta(source.readUtf8())
+                return parseMeta(source.readUtf8()).also{cache(room,it)}
             }
         }
         error("直播间跳转次数过多")
@@ -143,13 +157,19 @@ object XiaohongshuResolver {
         val meta=fetch(room)
         check(meta.live==true){meta.error.ifBlank{"直播间未开播"}}
         val streams=meta.streams.ifEmpty{
-            listOfNotNull(meta.fallback?.let{stream(it,"原画")}).filter{!it.hls&&probe(it)}
+            // Probe only after the official page confirms this room is live/replay;
+            // never try arbitrary third-party URLs or guess streams for offline rooms.
+            val candidates=listOfNotNull(meta.fallback,
+                "https://live-source-play.xhscdn.com/live/"+room.id+".flv",
+                "https://live-source-play-hw.xhscdn.com/live/"+room.id+".flv")
+                .distinct().mapNotNull{stream(it,"原画")}.filter{!it.hls}
+            candidates.filter{!Thread.currentThread().isInterrupted&&probe(it)}
         }
         check(streams.isNotEmpty()){"小红书暂未返回可用直连流，请打开官方网页"}
-        return Resolved(meta.title.ifBlank{meta.anchor.ifBlank{"小红书直播"}}+(if(meta.replay)" · 回放" else ""),streams)
+        return Resolved(meta.title.ifBlank{meta.anchor.ifBlank{"小红书直播"}}+(if(meta.replay)" · 回放" else ""),streams,meta.hostId.lowercase(),meta.anchor)
     }
     fun status(room:Room):LiveResolver.RoomStatus{
-        val meta=fetch(room)
-        return LiveResolver.RoomStatus(meta.anchor.ifBlank{meta.title},if(meta.replay)false else meta.live)
+        val meta=cached(room)?:fetch(room)
+        return LiveResolver.RoomStatus(meta.anchor.ifBlank{meta.title},if(meta.replay)false else meta.live,meta.hostId.lowercase(),meta.replay)
     }
 }
