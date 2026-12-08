@@ -545,8 +545,8 @@ class MainActivity:Activity(){
                 found.onSuccess{
                     result=it;lines.isEnabled=it.streams.size>1
                     if(r.platform==Platform.XIAOHONGSHU){
-                        roomStates[r]=LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},true,it.hostId)
-                        learnXhsHost(r,it.hostId,true)
+                        roomStates[r]=LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},!it.replay,it.hostId,it.replay)
+                        learnXhsHost(r,it.hostId,!it.replay)
                         render()
                     }
                     play(0)

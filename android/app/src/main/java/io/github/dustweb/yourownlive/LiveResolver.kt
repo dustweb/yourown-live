@@ -17,7 +17,7 @@ import kotlin.random.Random
 
 // Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
 data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap())
-data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="")
+data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false)
 object LiveResolver {
     internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     internal const val MOBILE="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"

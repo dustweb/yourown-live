@@ -22,6 +22,11 @@ class XiaohongshuTest {
         assertTrue(m.streams.any{it.hls})
         assertTrue(m.streams.none{it.url.contains("evil")})
     }
+    @Test fun replayIsRecognized(){
+        val m=XiaohongshuResolver.parseMeta("""window.__INITIAL_STATE__={"liveStream":{"liveStatus":"success","roomData":{"roomInfo":{"roomTitle":"【回放】测试直播"}}}};""")
+        assertEquals(true,m.live)
+        assertTrue(m.replay)
+    }
     @Test fun offlineIsDistinct(){
         val m=XiaohongshuResolver.parseMeta("""window.__INITIAL_STATE__={"liveStream":{"liveStatus":"end"}};""")
         assertEquals(false,m.live)

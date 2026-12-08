@@ -166,7 +166,7 @@ object XiaohongshuResolver {
             candidates.filter{!Thread.currentThread().isInterrupted&&probe(it)}
         }
         check(streams.isNotEmpty()){"小红书暂未返回可用直连流，请打开官方网页"}
-        return Resolved(meta.title.ifBlank{meta.anchor.ifBlank{"小红书直播"}}+(if(meta.replay)" · 回放" else ""),streams,meta.hostId.lowercase(),meta.anchor)
+        return Resolved(meta.title.ifBlank{meta.anchor.ifBlank{"小红书直播"}}+(if(meta.replay)" · 回放" else ""),streams,meta.hostId.lowercase(),meta.anchor,meta.replay)
     }
     fun status(room:Room):LiveResolver.RoomStatus{
         val meta=cached(room)?:fetch(room)
