@@ -1,4 +1,4 @@
-name: Android Alpha CI
+name: Android CI and Release
 on:
   push:
     branches: [main, android-dev]
@@ -23,16 +23,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Verify SDK packages
+        shell: bash
+        run: |
+          test -n "$ANDROID_HOME"
+          sdkmanager --list_installed
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
       - name: Test and build
-        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: YourOwn-Live-Android-alpha-debug
+          name: YourOwn-Live-Android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload unsigned release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
       - name: Upload tests
         if: always()
@@ -41,3 +52,70 @@ jobs:
           name: android-unit-test-reports
           path: android/app/build/reports/tests/
           if-no-files-found: ignore
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'dustweb/yourown-live'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-unsigned
+          path: unsigned
+      - name: Sign with fixed certificate
+        id: sign
+        env:
+          SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
+        shell: bash
+        run: |
+          if [ -z "$SIGNING_BUNDLE" ]; then
+            echo "::notice::Configure ANDROID_SIGNING_BUNDLE to publish a signed release; debug APK is available."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          mkdir -p signed
+          python - <<'PY'
+          import base64, hashlib, json, os, pathlib, re, subprocess, tempfile
+          b=json.loads(os.environ.pop("SIGNING_BUNDLE"))
+          tools=pathlib.Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
+          apk=pathlib.Path("unsigned/app-release-unsigned.apk")
+          info=subprocess.check_output([str(tools/"aapt"),"dump","badging",str(apk)],text=True)
+          version=re.search(r"versionName='([^']+)'",info).group(1)
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?",version): raise SystemExit("Invalid APK version")
+          target=pathlib.Path("signed")/f"YourOwn-Live-Android-{version}.apk"
+          with tempfile.TemporaryDirectory() as d:
+              key=pathlib.Path(d)/"key.p12"
+              key.write_bytes(base64.b64decode(b["keystore"],validate=True))
+              key.chmod(0o600)
+              env=dict(os.environ,APK_PASS=b["password"])
+              subprocess.run([str(tools/"apksigner"),"sign","--ks",str(key),"--ks-type","PKCS12","--ks-key-alias",b["alias"],"--ks-pass","env:APK_PASS","--key-pass","env:APK_PASS","--out",str(target),str(apk)],env=env,check=True)
+          verify=subprocess.check_output([str(tools/"apksigner"),"verify","--print-certs",str(target)],text=True)
+          expected="fc29287b5025dbd7479b4eb6e8e8a7b659e5dced8451f78b05dfa3509834524d"
+          actual=re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",verify)
+          if not actual or actual.group(1).replace(":","").lower()!=expected:
+              target.unlink(missing_ok=True)
+              raise SystemExit("Signing certificate does not match the pinned identity")
+          checksum=hashlib.sha256(target.read_bytes()).hexdigest()
+          (target.parent/"SHA256SUMS.txt").write_text(f"{checksum}  {target.name}\n")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"ready=true\nversion={version}\n")
+          PY
+      - name: Publish version once
+        if: steps.sign.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.sign.outputs.version }}
+        shell: bash
+        run: |
+          tag="android-v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; bump Android version before another release."
+            exit 0
+          fi
+          args=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YourOwn Live Android $VERSION" --generate-notes)
+          if [[ "$VERSION" == *-* ]]; then args+=(--prerelease --latest=false); else args+=(--latest); fi
+          gh release create "$tag" "${args[@]}" signed/*.apk signed/SHA256SUMS.txt

@@ -1,8 +1,11 @@
-# YourOwn Live Android · Alpha
-Independent native Android port; original desktop source is untouched. Adapted algorithms retain the root MIT license.
-- Kotlin native Views / Media3. Android 10+, HTTPS only, no root, no extra server.
-- Alpha source supports Bilibili/Huya guest H.264 stream extraction, HTTPS direct HLS/FLV, manual line selection, fallback on playback errors, favorites and landscape mode. Live service and device compatibility are unverified.
-- Douyu/Douyin currently recognize room links and offer explicit official-browser fallback only. Native extraction, authentication, danmaku, HEVC-FLV, short-link expansion, status polling and split-screen remain unimplemented.
-- Build: JDK 17, Android SDK 35, Gradle 8.9: gradle -p android :app:testDebugUnitTest :app:assembleDebug.
-- CI uploads a debug artifact, not a stable signed release; debug signing may differ between runners. Set up fixed signing secrets before formal updates. Do not commit keys.
-- Review desktop upstream changes separately; never blindly merge resolver changes.
+# YourOwn Live Android · Alpha 0.2
+Native independent Android client. Root MIT license and attribution retained. Android 10+, HTTPS only, Kotlin / Media3, no server or root.
+
+Current code: guest native resolvers for Bilibili, Huya, Douyu and Douyin; direct HTTPS HLS/FLV; line selection and fallback; favorites; landscape. Platform compatibility and device playback remain unverified. No login, danmaku, PiP, or split-screen yet. Douyu scripts execute in a bounded Rhino context without Java class access. Douyin signing is a Kotlin port of the upstream algorithm; SM3 vector and sandbox tests run in CI.
+
+## Builds
+JDK 17, Android SDK 35, Gradle 8.9. Run gradle -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease.
+CI uploads a debug APK and unsigned release after tests. Signed publishing is restricted to dustweb/yourown-live main, uses ANDROID_SIGNING_BUNDLE (JSON containing keystore, password, alias) and verifies the pinned certificate. Never commit or print the bundle. Back up the bundle privately. Debug APKs do not use the release identity; uninstall debug before switching if necessary. Every new release must increment versionCode and versionName. Alpha versions are prereleases and not Latest; stable releases use Latest.
+
+## Upstream
+Sync upstream reference mirrors Gyf0402/yourown-live main into upstream-main daily and reports changed core files. It never runs upstream code or merges it automatically into signed Android main. Review and port upstream changes before releasing.

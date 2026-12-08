@@ -56,7 +56,7 @@ class MainActivity:Activity(){
         root=column().apply{setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(Color.rgb(20,23,28))}
         top=column()
         top.addView(label("YourOwn Live · Android Alpha",20f))
-        top.addView(label("虎牙 / B站原生直连 · 斗鱼 / 抖音官方网页备用"))
+        top.addView(label("四平台原生直连测试版 · 官方网页备用"))
         val entry=row()
         platform=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,Platform.entries.map{it.label})}
         entry.addView(platform,LinearLayout.LayoutParams(dp(100),ViewGroup.LayoutParams.WRAP_CONTENT))

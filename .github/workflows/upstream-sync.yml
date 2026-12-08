@@ -1,0 +1,44 @@
+name: Sync upstream reference
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream-sync.yml'
+permissions:
+  contents: write
+concurrency:
+  group: upstream-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository == 'dustweb/yourown-live' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mirror upstream main (never execute upstream code)
+        shell: bash
+        run: |
+          git fetch --no-tags https://github.com/Gyf0402/yourown-live.git refs/heads/main
+          new="$(git rev-parse FETCH_HEAD)"
+          git fetch --no-tags origin refs/heads/upstream-main
+          old="$(git rev-parse FETCH_HEAD)"
+          if [ "$old" = "$new" ]; then
+            echo "Upstream unchanged: $new" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git merge-base --is-ancestor "$old" "$new" || { echo "::error::Upstream history diverged; manual review required"; exit 1; }
+          git push origin "$new:refs/heads/upstream-main"
+          {
+            echo "## Upstream mirror updated"
+            echo "$old → $new"
+            echo "### Core files requiring Android review"
+            echo '```'
+            git diff --name-status "$old" "$new" -- src/main src/shared crates/livehub-core
+            echo '```'
+            echo "The Android main branch is not changed; port and test protocol changes before merging."
+          } >> "$GITHUB_STEP_SUMMARY"

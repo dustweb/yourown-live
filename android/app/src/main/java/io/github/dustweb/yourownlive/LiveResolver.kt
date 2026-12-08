@@ -1,6 +1,8 @@
 package io.github.dustweb.yourownlive
 import android.util.Base64
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -43,7 +45,8 @@ object LiveResolver {
         Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true))))
         Platform.BILIBILI->bili(r)
         Platform.HUYA->huya(r)
-        Platform.DOUYU,Platform.DOUYIN->error(r.platform.label+"原生解析尚未移植，请手动打开官方网页")
+        Platform.DOUYU->douyu(r)
+        Platform.DOUYIN->douyin(r)
     }
     private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
     private fun bili(r:Room):Resolved{
@@ -113,5 +116,93 @@ object LiveResolver {
         val out=linkedMapOf("wsSecret" to secret,"wsTime" to wsTime,"seqid" to seq,"ctype" to ctype,"ver" to "1","fs" to (p.queryParameter("fs")?:"bgct"),"u" to uid,"t" to t,"sv" to "2401090219","sdk_sid" to now.toString(),"codec" to "264")
         if(ratio!=0)out["ratio"]=ratio.toString()
         return out.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
+    }
+    private fun douyu(r:Room):Resolved{
+        val info=runCatching{json("https://www.douyu.com/betard/"+enc(r.id),r.page()).optJSONObject("room")}.getOrNull()
+        val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString() ?: r.id
+        if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
+        require(rid.all{it.isDigit()}){"斗鱼暂需要数字房间号"}
+        val ref="https://www.douyu.com/"+rid
+        val code=json("https://www.douyu.com/swf_api/homeH5Enc?rids="+enc(rid),ref).optJSONObject("data")?.optString("room"+rid).orEmpty()
+        check(code.isNotBlank()){"斗鱼未返回签名脚本"}
+        val did="10000000000000000000000000001501"
+        val signed=DouyuSandbox.sign(code,rid,did,System.currentTimeMillis()/1000)
+        check(signed.isNotBlank()&&signed.length<8192){"斗鱼签名失败"}
+        val headers=mapOf("Referer" to ref,"User-Agent" to UA)
+        fun play(rate:String,cdn:String):JSONObject{
+            val body=(signed+"&cdn="+enc(cdn)+"&rate="+enc(rate)+"&ver=Douyu_223061205&iar=0&ive=0&hevc=0&fa=0").toRequestBody("application/x-www-form-urlencoded".toMediaType())
+            val req=Request.Builder().url("https://www.douyu.com/lapi/live/getH5Play/"+rid).header("User-Agent",UA).header("Referer",ref).post(body).build()
+            return client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().newCall(req).execute().use{response->
+                check(response.isSuccessful){"斗鱼 HTTP "+response.code};JSONObject(response.body?.string()?:error("斗鱼响应为空"))
+            }
+        }
+        val first=play("0","")
+        check(first.optInt("error",-1)==0){first.optString("msg","斗鱼拉流失败")}
+        val initial=first.optJSONObject("data")?:error("斗鱼未返回流地址")
+        val list=mutableListOf<Stream>()
+        fun add(d:JSONObject){
+            val base=d.optString("rtmp_url");val path=d.optString("rtmp_live")
+            if(base.isBlank()||path.isBlank())return
+            val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
+            if(valid(url))list.add(Stream(url,"画质 "+d.optString("rate")+" · "+d.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),headers))
+        }
+        add(initial)
+        // Limit additional guest requests. The server decides available quality and CDN.
+        for(c in items(initial.optJSONArray("cdnsWithName")).filter{it.optString("cdn").isNotBlank()&&it.optString("cdn")!=initial.optString("rtmp_cdn")}.take(2)){
+            runCatching{play(initial.optString("rate","0"),c.optString("cdn")).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
+        }
+        for(q in items(initial.optJSONArray("multirates")).filter{it.optString("rate").isNotBlank()&&it.optString("rate")!=initial.optString("rate")}.take(2)){
+            runCatching{play(q.optString("rate"),"").takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
+        }
+        check(list.isNotEmpty()){"斗鱼未发现可用 HTTPS 流"}
+        return Resolved(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播",list.distinctBy{it.url})
+    }
+    private fun douyin(r:Room):Resolved{
+        val ref=r.page()
+        val query="aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=136.0.0.0&web_rid="+enc(r.id)
+        // Anonymous session only. Do not reuse or import logged-in accounts.
+        runCatching{
+            val req=Request.Builder().url("https://live.douyin.com/").header("User-Agent",UA).head().build()
+            client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build().newCall(req).execute().close()
+        }
+        val signature=DouyinSigner.sign(query,UA)
+        val root=json("https://live.douyin.com/webcast/room/web/enter/?"+query+"&a_bogus="+enc(signature),ref)
+        check(root.optInt("status_code",0)==0){"抖音平台返回错误 "+root.optInt("status_code")}
+        val room=root.optJSONObject("data")?.optJSONArray("data")?.optJSONObject(0)?:error("抖音未返回房间信息")
+        check(room.optInt("status")==2){"主播未开播"}
+        val stream=room.optJSONObject("stream_url")?:error("抖音未返回流地址")
+        val pull=stream.optJSONObject("live_core_sdk_data")?.optJSONObject("pull_data")
+        val qualities=items(pull?.optJSONObject("options")?.optJSONArray("qualities"))
+        val disabled=qualities.filter{it.optInt("disable")==1}.map{it.optString("sdk_key")}.toSet()
+        val label=qualities.associate{it.optString("sdk_key") to it.optString("name")}
+        val levels=qualities.associate{it.optString("sdk_key") to it.optInt("level",0)}
+        val headers=mapOf("User-Agent" to UA,"Referer" to ref)
+        val out=mutableListOf<Pair<Int,Stream>>()
+        val sdk=runCatching{JSONObject(pull?.optString("stream_data").orEmpty()).optJSONObject("data")}.getOrNull()
+        if(sdk!=null)for(k in sdk.keys().asSequence()){
+            if(k=="ao"||k in disabled)continue
+            val node=sdk.optJSONObject(k)?:continue
+            for(side in listOf("main","backup")){
+                val n=node.optJSONObject(side)?:continue
+                val codec=runCatching{JSONObject(n.optString("sdk_params")).optString("VCodec")}.getOrDefault("")
+                if(Regex("265|hevc|bytevc1|av1",RegexOption.IGNORE_CASE).containsMatchIn(codec))continue
+                for(protocol in listOf("flv","hls")){
+                    val url=https(n.optString(protocol))
+                    if(valid(url))out.add((levels[k]?:0) to Stream(url,(label[k]?:k)+" · "+side+" · "+protocol,protocol=="hls",headers))
+                }
+            }
+        }
+        if(out.isEmpty()&&(sdk==null||sdk.length()==0)){
+            for((key,isHls) in listOf("flv_pull_url" to false,"hls_pull_url_map" to true)){
+                val node=stream.optJSONObject(key)?:continue
+                for(k in node.keys().asSequence()){
+                    if(k=="ao"||k in disabled)continue
+                    val url=https(node.optString(k))
+                    if(valid(url))out.add((levels[k]?:0) to Stream(url,k,isHls,headers))
+                }
+            }
+        }
+        check(out.isNotEmpty()){"未发现抖音兼容直播流"}
+        return Resolved(room.optString("title","抖音直播"),out.sortedByDescending{it.first}.map{it.second}.distinctBy{it.url})
     }
 }
