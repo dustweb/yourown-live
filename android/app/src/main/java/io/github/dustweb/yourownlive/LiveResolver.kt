@@ -31,25 +31,51 @@ object LiveResolver {
             }
             override fun loadForRequest(url:HttpUrl)=synchronized(jar){jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}}
         }).addNetworkInterceptor{chain->SessionCookies.intercept(chain)}.build()
-    fun clearSessionCookies(){synchronized(jar){jar.clear()};XiaohongshuResolver.clearCache()}
+    private val api18=client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build()
+    internal val api12=client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build()
+    private val api5=client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build()
+    private val optionalPlay=client.newBuilder().callTimeout(4,TimeUnit.SECONDS).build()
+    private val roomCache=TimedCache<String,JSONObject>(12)
+    private val signatureCache=TimedCache<String,String>(4)
+    fun clearSessionCookies(){synchronized(jar){jar.clear()};roomCache.clear();signatureCache.clear();XiaohongshuResolver.clearCache()}
+    internal fun readText(response:Response,limit:Long=4L*1024*1024):String{
+        val body=response.body?:error("响应为空")
+        val source=body.source()
+        require(!source.request(limit+1)){"平台响应过大"}
+        return source.readUtf8()
+    }
     private fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
         val request=Request.Builder().url(url).header("Referer",ref).header("User-Agent",ua).build()
-        return client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().scopedCall(request).execute().use{
+        return api18.scopedCall(request).execute().use{
             check(it.isSuccessful){"平台返回 HTTP "+it.code}
-            it.body?.string()?:error("响应为空")
+            readText(it)
         }
     }
     internal fun json(url:String,ref:String,ua:String=UA)=JSONObject(get(url,ref,ua))
-    private fun items(a:JSONArray?)=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
+    private fun items(a:JSONArray?)=(0 until minOf(a?.length()?:0,200)).mapNotNull{a?.optJSONObject(it)}
+    internal fun biliKey(ref:String):String=signatureCache.load("wbi",20*60_000L,accept={it.length>=64}){
+        val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
+        listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
+    }
+    internal fun biliRoomInfo(r:Room,refresh:Boolean=false):JSONObject=roomCache.load("bili:"+r.id,5000,refresh){
+        val envelope=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),r.page())
+        envelope.optJSONObject("data")?:error("B站房间查询失败")
+    }
+    internal fun huyaProfile(id:String,refresh:Boolean=false):JSONObject=roomCache.load("huya:"+id,5000,refresh){
+        json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(id),"https://m.huya.com/",MOBILE).optJSONObject("data")?:error("虎牙房间信息不可用")
+    }
+    internal fun douyuInfo(r:Room,refresh:Boolean=false):JSONObject=roomCache.load("douyu:"+r.id,5000,refresh){
+        json("https://www.douyu.com/betard/"+enc(r.id),r.page()).optJSONObject("room")?:error("斗鱼房间信息不可用")
+    }
     private fun https(s:String)=s.replaceFirst(Regex("^http:",RegexOption.IGNORE_CASE),"https:")
     private fun valid(s:String)=s.toHttpUrlOrNull()?.isHttps==true
     fun resolve(r:Room,forceAvc:Boolean=false):Resolved=when(r.platform){
         Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true),enhancedFlv=!forceAvc&&hevcFlvEnabled()&&r.id.toHttpUrl().encodedPath.endsWith(".flv",true))))
         Platform.BILIBILI->bili(r,forceAvc)
-        Platform.HUYA->huya(r)
-        Platform.DOUYU->douyu(r)
+        Platform.HUYA->huya(r,forceAvc)
+        Platform.DOUYU->douyu(r,forceAvc)
         Platform.DOUYIN->douyin(r,forceAvc)
         Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r)
     }
@@ -58,19 +84,18 @@ object LiveResolver {
     @Volatile var preferHevcFlv=false
     fun hevcFlvEnabled()=preferHevcFlv&&hasHevcDecoder()
     private fun hevcHls():Boolean = preferHevcHls && hasHevcDecoder()
-    private fun hasHevcDecoder():Boolean=runCatching{
+    private val hevcHardware:Boolean by lazy{runCatching{
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any{!it.isEncoder&&it.isHardwareAccelerated&&it.supportedTypes.any{type->type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC,true)}}
-    }.getOrDefault(false)
+    }.getOrDefault(false)}
+    private fun hasHevcDecoder()=hevcHardware
     private fun bili(r:Room,forceAvc:Boolean):Resolved{
         val ref=r.page()
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
-        val envelope=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),ref)
-        val data=envelope.optJSONObject("data")?:error("B站房间查询失败："+envelope.optString("message"))
+        val data=biliRoomInfo(r,forceAvc)
         if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
         val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
         val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to (if(!forceAvc&&(hevcHls()||hevcFlvEnabled()))"0,1" else "0"),"dolby" to "5","panorama" to "1","ptype" to "8")
-        val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
-        val key=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
+        val key=biliKey(ref)
         var selected:JSONObject?=null
         var message="B站未返回直播流"
         for(qn in listOf("10000","400","150")){
@@ -113,15 +138,15 @@ object LiveResolver {
         val ref=r.page()
         return when(r.platform){
             Platform.BILIBILI->{
-                val d=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),ref).optJSONObject("data")?:error("房间信息不可用")
+                val d=biliRoomInfo(r)
                 RoomStatus(d.optString("title"),if(d.has("live_status"))d.optInt("live_status")==1 else null)
             }
             Platform.HUYA->{
-                val d=json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(huyaRoomId(r.id)),"https://m.huya.com/",MOBILE).optJSONObject("data")?:error("房间信息不可用")
+                val d=huyaProfile(huyaRoomId(r.id))
                 RoomStatus(d.optJSONObject("profileInfo")?.optString("nick")?:"",when(d.optString("liveStatus")){"ON"->true;"OFF"->false;else->null})
             }
             Platform.DOUYU->{
-                val d=json("https://www.douyu.com/betard/"+enc(r.id),ref).optJSONObject("room")?:error("房间信息不可用")
+                val d=douyuInfo(r)
                 RoomStatus(d.optString("nickname"),if(d.has("show_status"))d.optInt("show_status")==1 else null)
             }
             Platform.DOUYIN->{
@@ -132,10 +157,10 @@ object LiveResolver {
             Platform.DIRECT->RoomStatus("",null)
         }
     }
-    private fun huya(r:Room):Resolved{
+    private fun huya(r:Room,fresh:Boolean):Resolved{
         val ref="https://m.huya.com/"
         val rid=huyaRoomId(r.id)
-        val data=json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(rid),ref,MOBILE).optJSONObject("data")?:error("虎牙房间查询失败")
+        val data=huyaProfile(rid,fresh)
         check(data.optString("liveStatus")=="ON"){"主播未开播或平台未返回开播状态"}
         val stream=data.optJSONObject("stream")?:error("虎牙未返回直播流")
         val headers=mapOf("Referer" to "https://www.huya.com/","User-Agent" to UA)
@@ -168,8 +193,8 @@ object LiveResolver {
         if(ratio!=0)out["ratio"]=ratio.toString()
         return out.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
     }
-    private fun douyu(r:Room):Resolved{
-        val info=runCatching{json("https://www.douyu.com/betard/"+enc(r.id),r.page()).optJSONObject("room")}.getOrNull()
+    private fun douyu(r:Room,fresh:Boolean):Resolved{
+        val info=runCatching{douyuInfo(r,fresh)}.getOrNull()
         val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString() ?: r.id
         if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
         require(rid.all{it.isDigit()}){"斗鱼暂需要数字房间号"}
@@ -180,11 +205,11 @@ object LiveResolver {
         val signed=DouyuSandbox.sign(code,rid,did,System.currentTimeMillis()/1000)
         check(signed.isNotBlank()&&signed.length<8192){"斗鱼签名失败"}
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
-        fun play(rate:String,cdn:String):JSONObject{
+        fun play(rate:String,cdn:String,optional:Boolean=false):JSONObject{
             val body=(signed+"&cdn="+enc(cdn)+"&rate="+enc(rate)+"&ver=Douyu_223061205&iar=0&ive=0&hevc=0&fa=0").toRequestBody("application/x-www-form-urlencoded".toMediaType())
             val req=Request.Builder().url("https://www.douyu.com/lapi/live/getH5Play/"+rid).header("User-Agent",UA).header("Referer",ref).post(body).build()
-            return client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().scopedCall(req).execute().use{response->
-                check(response.isSuccessful){"斗鱼 HTTP "+response.code};JSONObject(response.body?.string()?:error("斗鱼响应为空"))
+            return (if(optional)optionalPlay else api12).scopedCall(req).execute().use{response->
+                check(response.isSuccessful){"斗鱼 HTTP "+response.code};JSONObject(readText(response))
             }
         }
         val first=play("0","")
@@ -198,33 +223,38 @@ object LiveResolver {
             if(valid(url))list.add(Stream(url,"画质 "+d.optString("rate")+" · "+d.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),headers))
         }
         add(initial)
+        val probeDeadline=System.nanoTime()+8_000_000_000L
         // Limit additional guest requests. The server decides available quality and CDN.
         for(c in items(initial.optJSONArray("cdnsWithName")).filter{it.optString("cdn").isNotBlank()&&it.optString("cdn")!=initial.optString("rtmp_cdn")}.take(2)){
-            runCatching{play(initial.optString("rate","0"),c.optString("cdn")).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
+            if(Thread.currentThread().isInterrupted)throw InterruptedException()
+            if(list.isNotEmpty()&&System.nanoTime()>=probeDeadline)break
+            runCatching{play(initial.optString("rate","0"),c.optString("cdn"),list.isNotEmpty()).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
         }
         for(q in items(initial.optJSONArray("multirates")).filter{it.optString("rate").isNotBlank()&&it.optString("rate")!=initial.optString("rate")}.take(2)){
-            runCatching{play(q.optString("rate"),"").takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
+            if(Thread.currentThread().isInterrupted)throw InterruptedException()
+            if(list.isNotEmpty()&&System.nanoTime()>=probeDeadline)break
+            runCatching{play(q.optString("rate"),"",list.isNotEmpty()).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
         }
         check(list.isNotEmpty()){"斗鱼未发现可用 HTTPS 流"}
         return Resolved(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播",list.distinctBy{it.url})
     }
-    internal fun douyinRoom(r:Room):JSONObject{
+    internal fun douyinRoom(r:Room,fresh:Boolean=false):JSONObject=roomCache.load("douyin:"+r.id,5000,fresh){
         val ref=r.page()
         val query="aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=136.0.0.0&web_rid="+enc(r.id)
-        // Anonymous session only. Do not reuse or import logged-in accounts.
-        runCatching{
+        // Reuse the public visitor cookie during the process lifetime.
+        if(client.cookieJar.loadForRequest("https://live.douyin.com/".toHttpUrl()).none{it.name=="ttwid"})runCatching{
             val req=Request.Builder().url("https://live.douyin.com/").header("User-Agent",UA).head().build()
-            client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build().scopedCall(req).execute().close()
+            api5.scopedCall(req).execute().close()
         }
         val signature=DouyinSigner.sign(query,UA)
         val root=json("https://live.douyin.com/webcast/room/web/enter/?"+query+"&a_bogus="+enc(signature),ref)
         check(root.optInt("status_code",0)==0){"抖音平台返回错误 "+root.optInt("status_code")}
         val room=root.optJSONObject("data")?.optJSONArray("data")?.optJSONObject(0)?:error("抖音未返回房间信息")
-        return room
+        room
     }
     private fun douyin(r:Room,forceAvc:Boolean):Resolved{
         val ref=r.page()
-        val room=douyinRoom(r)
+        val room=douyinRoom(r,forceAvc)
         check(room.optInt("status")==2){"主播未开播"}
         val stream=room.optJSONObject("stream_url")?:error("抖音未返回流地址")
         val pull=stream.optJSONObject("live_core_sdk_data")?.optJSONObject("pull_data")

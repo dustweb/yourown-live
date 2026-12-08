@@ -15,7 +15,7 @@ object Discovery {
     private fun get(url:String,params:Map<String,String>,referer:String):JSONObject{
         val target=url.toHttpUrl().newBuilder().apply{params.forEach{(k,v)->addQueryParameter(k,v)}}.build()
         val request=Request.Builder().url(target).header("User-Agent",LiveResolver.UA).header("Referer",referer).build()
-        return LiveResolver.client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().scopedCall(request).execute().use{
+        return LiveResolver.api12.scopedCall(request).execute().use{
             check(it.isSuccessful){"平台 HTTP "+it.code}
             val body=it.body?:error("平台无响应")
             val source=body.source()
@@ -35,10 +35,7 @@ object Discovery {
             Platform.BILIBILI->{
                 val ref="https://live.bilibili.com/"
                 if(q.isBlank()){
-                    val key=runCatching{
-                        val nav=LiveResolver.json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")
-                        listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
-                    }.getOrDefault("")
+                    val key=LiveResolver.biliKey(ref)
                     val query=LiveResolver.wbiQuery(mapOf("platform" to "web","sort" to "online","page_size" to "30","page" to page.toString()),key)
                     val json=LiveResolver.json("https://api.live.bilibili.com/xlive/web-interface/v1/second/getListByArea?"+query,ref)
                     requireCode(json)

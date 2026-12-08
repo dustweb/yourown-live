@@ -76,16 +76,15 @@ class ChatSession(private val context:android.content.Context,private val room:R
         val ref=room.page()
         return when(room.platform){
             Platform.DOUYU->{
-                val info=LiveResolver.json("https://www.douyu.com/betard/"+LiveResolver.enc(room.id),ref).optJSONObject("room")
-                val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString()?:room.id
+                val info=LiveResolver.douyuInfo(room)
+                val rid=info.optLong("room_id")?.takeIf{it>0}?.toString()?:room.id
                 require(rid.all{it.isDigit()}){"无效斗鱼房间"}
                 Endpoint("wss://danmuproxy.douyu.com:8506/",mapOf("User-Agent" to ua),listOf(ChatCodec.douyuPacket("type@=loginreq/roomid@="+rid+"/"),ChatCodec.douyuPacket("type@=joingroup/rid@="+rid+"/gid@=-9999/")),ChatCodec.douyuPacket("type@=mrkl/"),45)
             }
             Platform.BILIBILI->{
-                val info=LiveResolver.json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+LiveResolver.enc(room.id),ref).optJSONObject("data")
-                val rid=info?.optLong("room_id")?.takeIf{it>0}?:room.id.toLong()
-                val nav=LiveResolver.json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")
-                val key=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
+                val info=LiveResolver.biliRoomInfo(room)
+                val rid=info.optLong("room_id")?.takeIf{it>0}?:room.id.toLong()
+                val key=LiveResolver.biliKey(ref)
                 val buvid=runCatching{LiveResolver.json("https://api.bilibili.com/x/frontend/finger/spi",ref).optJSONObject("data")?.optString("b_3")?:""}.getOrDefault("")
                 val query=LiveResolver.wbiQuery(mapOf("id" to rid.toString(),"type" to "0"),key)
                 val data=LiveResolver.json("https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo?"+query,ref).optJSONObject("data")?:error("B站弹幕接口无数据")
@@ -101,7 +100,7 @@ class ChatSession(private val context:android.content.Context,private val room:R
             }
             Platform.HUYA->{
                 val id=LiveResolver.huyaRoomId(room.id)
-                val info=LiveResolver.json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+LiveResolver.enc(id),"https://m.huya.com/",LiveResolver.MOBILE).optJSONObject("data")?:error("虎牙弹幕房间无数据")
+                val info=LiveResolver.huyaProfile(id)
                 val uid=info.optJSONObject("liveData")?.optString("uid")?.takeIf{it.isNotBlank()}?:info.optJSONObject("profileInfo")?.optString("uid")?:""
                 require(uid.isNotBlank()&&uid.all{it.isDigit()})
                 Endpoint("wss://cdnws.api.huya.com/",mapOf("User-Agent" to ua),listOf(ChatCodec.huyaJoin(uid)),ChatCodec.huyaHeartbeat(),55)

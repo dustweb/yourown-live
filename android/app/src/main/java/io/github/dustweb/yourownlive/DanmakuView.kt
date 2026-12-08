@@ -28,7 +28,7 @@ class DanmakuView(context:Context):View(context){
         lanes=max(1,(height*options.area/100f/(paint.textSize*1.45f)).toInt()).coerceAtMost(12)
     }
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);configurePaint();clearMessages()}
-    override fun onVisibilityChanged(changedView:View,visibility:Int){super.onVisibilityChanged(changedView,visibility);if(visibility!=VISIBLE)clearMessages()}
+    override fun onVisibilityChanged(changedView:View,visibility:Int){super.onVisibilityChanged(changedView,visibility);if(visibility!=VISIBLE&&isAttachedToWindow)clearMessages()}
     fun clearMessages(){items.clear();lastLane=0;invalidate()}
     private fun x(item:Item,now:Long)=width-(width+item.width)*(now-item.start)/7000f
     fun enqueue(text:String){

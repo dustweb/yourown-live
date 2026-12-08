@@ -899,7 +899,7 @@ class MainActivity:Activity(){
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==203){if(packageManager.canRequestPackageInstalls())installPending();return}
-        if(requestCode==204){if(resultCode==RESULT_OK&&data!=null){runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{discoveryDialog?.dismiss();open(it)}};return}
+        if(requestCode==204){if(SessionCookies.enabled)LiveResolver.clearSessionCookies();if(resultCode==RESULT_OK&&data!=null){runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{discoveryDialog?.dismiss();open(it)}};return}
         if(resultCode!=RESULT_OK||requestCode !in setOf(EXPORT_CODE,IMPORT_CODE))return
         val uri=data?.data?:return
         if(requestCode==EXPORT_CODE){
