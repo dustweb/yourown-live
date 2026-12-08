@@ -1,0 +1,117 @@
+package io.github.dustweb.yourownlive
+import android.util.Base64
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.URLEncoder
+import java.net.URLDecoder
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+// Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
+data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap())
+data class Resolved(val title:String,val streams:List<Stream>)
+object LiveResolver {
+    private const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    private const val MOBILE="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    private val jar=mutableMapOf<String,Cookie>()
+    val client=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS)
+        .cookieJar(object:CookieJar{
+            @Synchronized override fun saveFromResponse(url:HttpUrl,cookies:List<Cookie>){
+                cookies.forEach{jar[it.domain+"|"+it.path+"|"+it.name]=it}
+                jar.entries.removeAll{it.value.expiresAt<=System.currentTimeMillis()}
+            }
+            @Synchronized override fun loadForRequest(url:HttpUrl)=jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}
+        }).build()
+    private fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
+    private fun get(url:String,ref:String,ua:String=UA):String{
+        val request=Request.Builder().url(url).header("Referer",ref).header("User-Agent",ua).build()
+        return client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().newCall(request).execute().use{
+            check(it.isSuccessful){"平台返回 HTTP "+it.code}
+            it.body?.string()?:error("响应为空")
+        }
+    }
+    private fun json(url:String,ref:String,ua:String=UA)=JSONObject(get(url,ref,ua))
+    private fun items(a:JSONArray?)=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
+    private fun https(s:String)=s.replaceFirst(Regex("^http:",RegexOption.IGNORE_CASE),"https:")
+    private fun valid(s:String)=s.toHttpUrlOrNull()?.isHttps==true
+    fun resolve(r:Room):Resolved=when(r.platform){
+        Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true))))
+        Platform.BILIBILI->bili(r)
+        Platform.HUYA->huya(r)
+        Platform.DOUYU,Platform.DOUYIN->error(r.platform.label+"原生解析尚未移植，请手动打开官方网页")
+    }
+    private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
+    private fun bili(r:Room):Resolved{
+        val ref=r.page()
+        val headers=mapOf("Referer" to ref,"User-Agent" to UA)
+        val envelope=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),ref)
+        val data=envelope.optJSONObject("data")?:error("B站房间查询失败："+envelope.optString("message"))
+        if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
+        val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
+        val params=sortedMapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","qn" to "10000","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to "0","dolby" to "5","panorama" to "1","ptype" to "8")
+        val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
+        val raw=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
+        val signed=raw.length>=64
+        if(signed)params["wts"]=(System.currentTimeMillis()/1000).toString()
+        val q=params.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
+        val query=if(signed)q+"&w_rid="+md5(q+wbi.map{raw[it]}.joinToString("").take(32)) else q
+        val response=json("https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+query,ref)
+        check(response.optInt("code",-1)==0){"B站拉流失败："+response.optString("message")}
+        val play=response.optJSONObject("data")?.optJSONObject("playurl_info")?.optJSONObject("playurl")?:error("B站未返回直播流")
+        val streams=mutableListOf<Pair<Int,Stream>>()
+        for(st in items(play.optJSONArray("stream")))for(fmt in items(st.optJSONArray("format"))){
+            val format=fmt.optString("format_name")
+            for(c in items(fmt.optJSONArray("codec"))){
+                if(c.optString("codec_name")!="avc"||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0)continue
+                val qn=c.optInt("current_qn")
+                for((i,line) in items(c.optJSONArray("url_info")).withIndex()){
+                    val url=https(line.optString("host")+c.optString("base_url")+line.optString("extra"))
+                    if(valid(url))streams.add(qn to Stream(url,"画质 "+qn+" · "+format+" · 线路 "+(i+1),format!="flv",headers))
+                }
+            }
+        }
+        check(streams.isNotEmpty()){"未发现可用 H.264 非加密直播流"}
+        return Resolved(data.optString("title","B站直播"),streams.sortedByDescending{it.first}.map{it.second}.distinctBy{it.url})
+    }
+    private fun huya(r:Room):Resolved{
+        val ref="https://m.huya.com/"
+        val rid=if(r.id.all{it.isDigit()})r.id else Regex(""""(?:lProfileRoom|lp)"\s*:\s*(\d+)""").find(get(ref+enc(r.id),ref,MOBILE))?.groupValues?.get(1)?:r.id
+        val data=json("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid="+enc(rid),ref,MOBILE).optJSONObject("data")?:error("虎牙房间查询失败")
+        check(data.optString("liveStatus")=="ON"){"主播未开播或平台未返回开播状态"}
+        val stream=data.optJSONObject("stream")?:error("虎牙未返回直播流")
+        val headers=mapOf("Referer" to "https://www.huya.com/","User-Agent" to UA)
+        val rates=items(stream.optJSONObject("flv")?.optJSONArray("rateArray")).filter{it.optInt("iCodecType",0)==0}.map{it.optInt("iBitRate",0) to it.optString("sDisplayName","画质")}.distinctBy{it.first}
+        val quality=if(rates.isEmpty())listOf(0 to "原画")else rates.sortedByDescending{if(it.first==0)Int.MAX_VALUE else it.first}
+        val lines=mutableListOf<Stream>()
+        for((ratio,label) in quality)for(c in items(stream.optJSONArray("baseSteamInfoList")))for(protocol in listOf("Flv","Hls")){
+            val base=c.optString("s"+protocol+"Url");val suffix=c.optString("s"+protocol+"UrlSuffix")
+            val raw=c.optString("s"+protocol+"AntiCode");val name=c.optString("sStreamName").removeSuffix("-imgplus")
+            if(base.isBlank()||suffix.isBlank()||raw.isBlank()||name.isBlank())continue
+            val anti=runCatching{huyaAnti(name,raw,ratio)}.getOrNull()?:continue
+            val url=https(base.trimEnd('/')+"/"+name+"."+suffix+"?"+anti)
+            if(valid(url))lines.add(Stream(url,label+" · "+c.optString("sCdnType")+" · "+protocol,protocol=="Hls",headers))
+        }
+        check(lines.isNotEmpty()){"未获取到虎牙可用线路"}
+        return Resolved(data.optJSONObject("liveData")?.optString("introduction")?.takeIf{it.isNotBlank()}?:"虎牙直播",lines.distinctBy{it.url})
+    }
+    private fun huyaAnti(name:String,raw:String,ratio:Int):String{
+        val p=("https://example.invalid/?"+raw.replace("&amp;","&")).toHttpUrl()
+        val now=System.currentTimeMillis();val uid=(1460000000000L+Random.nextInt(99999999)).toString()
+        val seq=(uid.toLong()+now).toString();val wsTime=(now/1000+21600).toString(16)
+        val ctype=p.queryParameter("ctype")?:"huya_live";val t=p.queryParameter("t")?:"100"
+        val fm=p.queryParameter("fm")
+        val secret=if(!fm.isNullOrBlank()){
+            val decoded=runCatching{URLDecoder.decode(fm,"UTF-8")}.getOrDefault(fm)
+            val prefix=String(Base64.decode(decoded,Base64.DEFAULT),Charsets.UTF_8).substringBefore('_')
+            md5(prefix+"_"+uid+"_"+name+"_"+md5(seq+"|"+ctype+"|"+t)+"_"+wsTime)
+        }else p.queryParameter("wsSecret")?:""
+        val out=linkedMapOf("wsSecret" to secret,"wsTime" to wsTime,"seqid" to seq,"ctype" to ctype,"ver" to "1","fs" to (p.queryParameter("fs")?:"bgct"),"u" to uid,"t" to t,"sv" to "2401090219","sdk_sid" to now.toString(),"codec" to "264")
+        if(ratio!=0)out["ratio"]=ratio.toString()
+        return out.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
+    }
+}

@@ -1,0 +1,150 @@
+package io.github.dustweb.yourownlive
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.os.Bundle
+import android.graphics.Color
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.*
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class MainActivity:Activity(){
+    private val executor=Executors.newSingleThreadExecutor()
+    private var task:Future<*>?=null
+    private var generation=0
+    private var player:ExoPlayer?=null
+    private var result:Resolved?=null
+    private var current:Room?=null
+    private var index=0
+    private var wide=false
+    private lateinit var root:LinearLayout
+    private lateinit var top:LinearLayout
+    private lateinit var lower:LinearLayout
+    private lateinit var input:EditText
+    private lateinit var platform:Spinner
+    private lateinit var status:TextView
+    private lateinit var video:PlayerView
+    private lateinit var lines:Button
+    private lateinit var list:LinearLayout
+    private val favorites=mutableListOf<Room>()
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun label(s:String,size:Float=14f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(5),dp(4),dp(5))}
+    private fun button(s:String,f:()->Unit)=Button(this).apply{text=s;isAllCaps=false;setOnClickListener{f()}}
+    private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+    private fun add(r:LinearLayout,b:Button){r.addView(b,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))}
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        root=column().apply{setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(Color.rgb(20,23,28))}
+        top=column()
+        top.addView(label("YourOwn Live · Android Alpha",20f))
+        top.addView(label("虎牙 / B站原生直连 · 斗鱼 / 抖音官方网页备用"))
+        val entry=row()
+        platform=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,Platform.entries.map{it.label})}
+        entry.addView(platform,LinearLayout.LayoutParams(dp(100),ViewGroup.LayoutParams.WRAP_CONTENT))
+        input=EditText(this).apply{hint="房间号 / HTTPS 直播链接";isSingleLine=true;textSize=14f}
+        entry.addView(input,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+        top.addView(entry)
+        val actions=row()
+        add(actions,button("播放"){parse()?.let{open(it)}})
+        add(actions,button("收藏"){favorite()})
+        add(actions,button("官方网页"){browser()})
+        top.addView(actions);root.addView(top)
+        video=PlayerView(this).apply{useController=true;keepScreenOn=true;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)}
+        root.addView(video,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220)))
+        status=label("输入直播间链接开始播放");root.addView(status)
+        val controls=row()
+        lines=button("线路 / 画质"){choose()}.apply{isEnabled=false}
+        add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:parse()?.let{open(it)}})
+        add(controls,button("横竖屏"){rotate()});root.addView(controls)
+        lower=column();lower.addView(label("我的收藏",17f))
+        val scroll=ScrollView(this);list=column();scroll.addView(list)
+        lower.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
+        root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
+        setContentView(root);load();render()
+    }
+    private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
+    private fun open(r:Room){
+        task?.cancel(true);val ticket=++generation
+        current=r;result=null;index=0;release()
+        platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
+        status.text="正在解析 "+r.platform.label
+        task=executor.submit{
+            val found=runCatching{LiveResolver.resolve(r)}
+            runOnUiThread{
+                if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
+                found.onSuccess{result=it;lines.isEnabled=it.streams.size>1;play(0)}
+                    .onFailure{status.text=it.message?:"解析失败"}
+            }
+        }
+    }
+    private fun play(i:Int){
+        val r=result?:return;val stream=r.streams.getOrNull(i)?:return
+        release();index=i
+        val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
+        val p=ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
+        player=p;video.player=p
+        val item=MediaItem.Builder().setUri(stream.url).apply{if(stream.hls)setMimeType(MimeTypes.APPLICATION_M3U8)}.build()
+        status.text=r.title+" · "+stream.label+" · 连接中"
+        p.addListener(object:Player.Listener{
+            override fun onPlaybackStateChanged(state:Int){if(player===p&&state==Player.STATE_READY)status.text=r.title+" · "+stream.label+" · 播放就绪"}
+            override fun onPlayerError(error:PlaybackException){
+                if(player!==p)return
+                if(i+1<r.streams.size){status.text="线路异常，尝试备用线路";video.post{if(player===p)play(i+1)}}
+                else status.text="播放失败："+error.errorCodeName+"；可重连或打开官方网页"
+            }
+        })
+        p.setMediaItem(item);p.prepare();p.playWhenReady=true
+    }
+    private fun choose(){
+        val r=result?:return
+        AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(r.streams.map{it.label}.toTypedArray(),index){d,i->d.dismiss();play(i)}.setNegativeButton("取消",null).show()
+    }
+    private fun browser(){
+        val r=parse()?:return
+        if(r.platform==Platform.DIRECT){status.text="媒体直链请直接播放";return}
+        runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(r.page())))}.onFailure{status.text="未找到浏览器"}
+    }
+    private fun favorite(){
+        val r=parse()?:return
+        if(r.platform==Platform.DIRECT){status.text="暂不收藏带临时令牌的媒体直链";return}
+        if(favorites.contains(r)){status.text="已收藏该直播间";return}
+        favorites.add(r);save();render();status.text="已收藏 "+r.platform.label+" "+r.id
+    }
+    private fun load(){runCatching{
+        val a=JSONArray(getPreferences(MODE_PRIVATE).getString("favorites","[]"))
+        for(i in 0 until a.length()){val o=a.getJSONObject(i);val r=RoomInput.parse(o.getString("id"),Platform.valueOf(o.getString("platform")));if(r.platform!=Platform.DIRECT&&!favorites.contains(r))favorites.add(r)}
+    }}
+    private fun save(){val a=JSONArray();favorites.forEach{a.put(JSONObject().put("platform",it.platform.name).put("id",it.id))};getPreferences(MODE_PRIVATE).edit().putString("favorites",a.toString()).apply()}
+    private fun render(){
+        list.removeAllViews()
+        if(favorites.isEmpty())list.addView(label("暂无收藏"))
+        favorites.forEach{r->val line=row();add(line,button(r.platform.label+" · "+r.id){open(r)});line.addView(button("删除"){favorites.remove(r);save();render()});list.addView(line)}
+    }
+    private fun rotate(){
+        wide=!wide;requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        top.visibility=if(wide)View.GONE else View.VISIBLE;lower.visibility=top.visibility
+        video.layoutParams=if(wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
+    }
+    private fun release(){val old=player;player=null;video.player=null;old?.release()}
+    override fun onStop(){super.onStop();++generation;task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
+    override fun onDestroy(){++generation;task?.cancel(true);release();executor.shutdownNow();super.onDestroy()}
+}
