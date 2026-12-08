@@ -9,8 +9,17 @@ data class Room(val platform:Platform,val id:String) {
 }
 object RoomInput {
     private val aliases=mapOf("bl" to Platform.BILIBILI,"bili" to Platform.BILIBILI,"bilibili" to Platform.BILIBILI,"hy" to Platform.HUYA,"huya" to Platform.HUYA,"dy" to Platform.DOUYU,"douyu" to Platform.DOUYU,"douyin" to Platform.DOUYIN,"dyin" to Platform.DOUYIN)
+    fun extract(value:String):String {
+        val trimmed=value.trim()
+        return Regex("https?://[^\\s<>\"，。！？；、]+",RegexOption.IGNORE_CASE)
+            .find(trimmed)?.value?.trimEnd(')',']','}','！','。',',',';') ?: trimmed
+    }
+    fun shortLink(value:String):Boolean = runCatching {
+        val u=URI(extract(value))
+        u.scheme.equals("https",true) && u.userInfo==null && u.host?.lowercase() in setOf("b23.tv","v.douyin.com")
+    }.getOrDefault(false)
     fun parse(value:String,selected:Platform):Room {
-        val s=value.trim()
+        val s=extract(value)
         require(s.isNotEmpty()){"请输入直播间链接或房间号"}
         val alias=Regex("^([a-zA-Z]+):([A-Za-z0-9_-]+)$").matchEntire(s)
         if(alias!=null)return room(aliases[alias.groupValues[1].lowercase()]?:error("不支持的平台"),alias.groupValues[2])

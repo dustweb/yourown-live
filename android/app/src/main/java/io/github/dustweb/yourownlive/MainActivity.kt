@@ -1,6 +1,10 @@
 package io.github.dustweb.yourownlive
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.util.Rational
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -29,6 +33,10 @@ class MainActivity:Activity(){
     private val executor=Executors.newSingleThreadExecutor()
     private val updateExecutor=Executors.newSingleThreadExecutor()
     private var checkingUpdate=false
+    private var inputRequest=0
+    private var shortTask:Future<*>?=null
+    private lateinit var controls:LinearLayout
+    private lateinit var extraControls:LinearLayout
     private var task:Future<*>?=null
     private var generation=0
     private var player:ExoPlayer?=null
@@ -70,22 +78,83 @@ class MainActivity:Activity(){
         entry.addView(input,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
         top.addView(entry)
         val actions=row()
-        add(actions,button("播放"){parse()?.let{open(it)}})
-        add(actions,button("收藏"){favorite()})
-        add(actions,button("官方网页"){browser()})
+        add(actions,button("播放"){resolveInput{open(it)}})
+        add(actions,button("收藏"){resolveInput{favoriteRoom(it)}})
+        add(actions,button("官方网页"){resolveInput{browserRoom(it)}})
         top.addView(actions);root.addView(top)
         video=PlayerView(this).apply{useController=true;keepScreenOn=true;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)}
         root.addView(video,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220)))
         status=label("输入直播间链接开始播放");root.addView(status)
-        val controls=row()
+        controls=row()
         lines=button("线路 / 画质"){choose()}.apply{isEnabled=false}
-        add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:parse()?.let{open(it)}})
+        add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:resolveInput{open(it)}})
         add(controls,button("横竖屏"){rotate()});root.addView(controls)
+        extraControls=row()
+        add(extraControls,button("画中画"){enterPip()})
+        add(extraControls,button("分享直播间"){shareRoom()})
+        root.addView(extraControls)
         lower=column();lower.addView(label("我的收藏",17f))
         val scroll=ScrollView(this);list=column();scroll.addView(list)
         lower.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
         root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        setContentView(root);load();render()
+        setContentView(root);load();render();receiveShare(intent)
+    }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveShare(intent)
+    }
+    private fun receiveShare(intent:Intent?){
+        if(intent?.action==Intent.ACTION_SEND){
+            val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if(text.isNotBlank()){
+                input.setText(text)
+                resolveInput{open(it)}
+            }
+        }
+    }
+    private fun resolveInput(action:(Room)->Unit){
+        val value=input.text.toString()
+        val selected=Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)]
+        val ticket=++inputRequest
+        shortTask?.cancel(true)
+        if(!RoomInput.shortLink(value)){
+            parse()?.let(action)
+            return
+        }
+        status.text="正在解析分享短链接"
+        shortTask=executor.submit{
+            val resolved=runCatching{ShareLink.resolve(value,selected)}
+            runOnUiThread{
+                if(ticket!=inputRequest||isFinishing||isDestroyed)return@runOnUiThread
+                resolved.onSuccess{
+                    platform.setSelection(it.platform.ordinal)
+                    input.setText(it.id)
+                    action(it)
+                }.onFailure{status.text=it.message?:"短链接解析失败"}
+            }
+        }
+    }
+    private fun shareRoom(){
+        val room=current?:parse()?:return
+        if(room.platform==Platform.DIRECT){status.text="不分享可能含有临时令牌的媒体地址";return}
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,room.page()),"分享直播间"))
+    }
+    private fun enterPip(){
+        if(player==null){status.text="请先开始播放";return}
+        if(!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){status.text="设备不支持画中画";return}
+        val params=PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()
+        runCatching{enterPictureInPictureMode(params)}.onFailure{status.text="画中画不可用，请检查系统权限"}
+    }
+    override fun onPictureInPictureModeChanged(inPictureInPictureMode:Boolean,newConfig:Configuration){
+        super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
+        val show=if(inPictureInPictureMode)View.GONE else View.VISIBLE
+        status.visibility=show;controls.visibility=show;extraControls.visibility=show
+        top.visibility=if(inPictureInPictureMode||wide)View.GONE else View.VISIBLE
+        lower.visibility=top.visibility
+        video.useController=!inPictureInPictureMode
+        if(inPictureInPictureMode)video.hideController()
+        video.layoutParams=if(inPictureInPictureMode||wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
     }
     private fun checkUpdate(){
         if(checkingUpdate)return
@@ -144,13 +213,11 @@ class MainActivity:Activity(){
         val r=result?:return
         AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(r.streams.map{it.label}.toTypedArray(),index){d,i->d.dismiss();play(i)}.setNegativeButton("取消",null).show()
     }
-    private fun browser(){
-        val r=parse()?:return
+    private fun browserRoom(r:Room){
         if(r.platform==Platform.DIRECT){status.text="媒体直链请直接播放";return}
         runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(r.page())))}.onFailure{status.text="未找到浏览器"}
     }
-    private fun favorite(){
-        val r=parse()?:return
+    private fun favoriteRoom(r:Room){
         if(r.platform==Platform.DIRECT){status.text="暂不收藏带临时令牌的媒体直链";return}
         if(favorites.contains(r)){status.text="已收藏该直播间";return}
         favorites.add(r);save();render();status.text="已收藏 "+r.platform.label+" "+r.id
@@ -171,6 +238,6 @@ class MainActivity:Activity(){
         video.layoutParams=if(wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
     }
     private fun release(){val old=player;player=null;video.player=null;old?.release()}
-    override fun onStop(){super.onStop();++generation;task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){++generation;task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onStop(){super.onStop();if(isInPictureInPictureMode)return;++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
+    override fun onDestroy(){++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
 }

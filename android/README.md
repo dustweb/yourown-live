@@ -12,3 +12,6 @@ Sync upstream reference mirrors Gyf0402/yourown-live main into upstream-main dai
 
 ## In-app updates
 The check-update button queries only dustweb/yourown-live Android release tags and matching APK assets. Preview builds include prereleases; stable builds exclude them. Updates open this fork's release page for installation. No upstream desktop assets are offered.
+
+## 0.3 development
+Mobile share intent, platform-owned short-link redirects, explicit picture-in-picture playback and share-room action. Short links that do not resolve to a supported live room fail with an explanation. PiP requires Android system support and user permission. No signed release from android-dev.
