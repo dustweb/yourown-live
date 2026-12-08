@@ -5,17 +5,22 @@ import java.util.concurrent.TimeUnit
 
 class WatchHistory {
     private val seconds=LinkedHashMap<String,Long>()
-    fun add(room:Room,elapsedMillis:Long){
-        if(room.platform==Platform.DIRECT||elapsedMillis<=0)return
+    private val remainders=HashMap<String,Long>()
+    fun add(room:Room,elapsedMillis:Long):Boolean{
+        if(room.platform==Platform.DIRECT||elapsedMillis<=0)return false
         val key=room.platform.name+":"+room.id
-        val value=TimeUnit.MILLISECONDS.toSeconds(elapsedMillis.coerceAtMost(60_000))
-        if(value<=0)return
-        if(key !in seconds&&seconds.size>=1000)return
-        seconds[key]=((seconds[key]?:0L)+value).coerceAtMost(315_576_000L)
+        if(key !in seconds&&key !in remainders&&seconds.size+remainders.keys.count{it !in seconds}>=1000)return false
+        val total=elapsedMillis.coerceAtMost(120_000)+(remainders[key]?:0L)
+        val value=total/1000;remainders[key]=total%1000
+        if(value<=0)return false
+        val old=seconds[key]?:0L
+        val next=(old+value).coerceAtMost(315_576_000L)
+        if(next==old)return false
+        seconds[key]=next;return true
     }
     fun restore(raw:String){
         val obj=runCatching{JSONObject(raw)}.getOrNull()?:return
-        seconds.clear()
+        seconds.clear();remainders.clear()
         for(k in obj.keys().asSequence().take(1000)){
             if(k.matches(Regex("^(BILIBILI|HUYA|DOUYU|DOUYIN|XIAOHONGSHU):[A-Za-z0-9_-]{1,100}$")))seconds[k]=obj.optLong(k,0).coerceIn(0,315_576_000L)
         }

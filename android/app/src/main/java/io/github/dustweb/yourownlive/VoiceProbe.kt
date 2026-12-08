@@ -16,10 +16,12 @@ class VoiceProbe{
         stop()
         val ticket=generation
         var consecutive=0
+        var attempts=0
         lateinit var sample:Runnable
-        fun again(){if(ticket==generation&&isEligible()){task=sample;handler.postDelayed(sample,2500)}}
+        fun again(){if(ticket==generation&&attempts<12&&isEligible()){task=sample;handler.postDelayed(sample,2500)}}
         sample=Runnable{
-            if(ticket!=generation||!isEligible())return@Runnable
+            if(ticket!=generation||!isEligible()||attempts>=12)return@Runnable
+            attempts++
             if(!surface.holder.surface.isValid){again();return@Runnable}
             val bitmap=Bitmap.createBitmap(32,18,Bitmap.Config.ARGB_8888)
             try{

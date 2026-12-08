@@ -43,7 +43,7 @@ class DualActivity:Activity(){
             row.addView(input,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
             row.addView(Button(this).apply{text="播放";setOnClickListener{open(i)}})
             wrap.addView(row)
-            val video=PlayerView(this).apply{useController=true;keepScreenOn=true}
+            val video=PlayerView(this).apply{useController=true;keepScreenOn=false}
             wrap.addView(video,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
             val bottom=LinearLayout(this)
             val status=TextView(this).apply{text="第 "+(i+1)+" 路";maxLines=2;textSize=12f}
@@ -78,6 +78,7 @@ class DualActivity:Activity(){
         pane.player=player;pane.video.player=player;applyAudio()
         pane.status.text=result.title.take(30)+" · "+stream.label
         player.addListener(object:Player.Listener{
+            override fun onIsPlayingChanged(isPlaying:Boolean){pane.video.keepScreenOn=isPlaying}
             override fun onPlayerError(error:PlaybackException){
                 if(pane.player!==player)return
                 if(index+1<result.streams.size&&index<4)pane.video.post{if(pane.player===player)play(i,index+1)}
@@ -92,7 +93,7 @@ class DualActivity:Activity(){
         val pane=panes[i];val result=pane.result?:return
         AlertDialog.Builder(this).setTitle("线路 / 画质").setSingleChoiceItems(result.streams.map{it.label}.toTypedArray(),pane.line){d,n->d.dismiss();play(i,n)}.setNegativeButton("取消",null).show()
     }
-    private fun release(p:Pane){val old=p.player;p.player=null;p.video.player=null;old?.release()}
+    private fun release(p:Pane){p.video.keepScreenOn=false;val old=p.player;p.player=null;p.video.player=null;old?.release()}
     override fun onStop(){super.onStop();panes.forEach{++it.generation;it.task?.cancel(true);release(it)}}
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
 }
