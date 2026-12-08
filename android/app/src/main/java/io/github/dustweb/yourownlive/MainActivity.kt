@@ -282,7 +282,7 @@ class MainActivity:Activity(){
         val room=current
         if(chatEnabled){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
         if(room==null||room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)){
-            status.text="请先打开四平台直播间；弹幕连接取决于平台接口"
+            status.text="原生弹幕目前支持B站、斗鱼、虎牙和抖音；小红书请使用官方网页"
             return
         }
         chatEnabled=true;chatToggle.text="关闭弹幕";startChat(room)
@@ -346,19 +346,20 @@ class MainActivity:Activity(){
         startActivity(intent)
     }
     private fun loginMenu(){
-        val options=arrayOf("B站 官方网页登录","斗鱼 官方网页登录","虎牙 官方网页登录","抖音 官方网页登录",if(SessionCookies.enabled)"关闭 B站/斗鱼取流登录态" else "启用 B站/斗鱼取流登录态（实验）","清除应用内全部网页登录数据")
+        val options=arrayOf("B站 官方网页登录","斗鱼 官方网页登录","虎牙 官方网页登录","抖音 官方网页登录","小红书 官方网页登录",if(SessionCookies.enabled)"关闭 B站/斗鱼取流登录态" else "启用 B站/斗鱼取流登录态（实验）","清除应用内全部网页登录数据")
         AlertDialog.Builder(this).setTitle("平台账号").setItems(options){_,i->
             when(i){
                 0->openOfficial(Platform.BILIBILI,"")
                 1->openOfficial(Platform.DOUYU,"")
                 2->openOfficial(Platform.HUYA,"")
                 3->openOfficial(Platform.DOUYIN,"")
-                4->{
+                4->openOfficial(Platform.XIAOHONGSHU,"")
+                5->{
                     SessionCookies.enabled=!SessionCookies.enabled
                     getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",SessionCookies.enabled).apply()
                     status.text=if(SessionCookies.enabled)"已允许 B站/斗鱼第一方接口使用本应用网页登录态" else "原生取流恢复游客模式"
                 }
-                5->AlertDialog.Builder(this).setTitle("清除登录数据？").setMessage("会退出本应用内所有平台网页登录，不影响系统浏览器。").setPositiveButton("清除"){_,_->
+                6->AlertDialog.Builder(this).setTitle("清除登录数据？").setMessage("会退出本应用内所有平台网页登录，不影响系统浏览器。").setPositiveButton("清除"){_,_->
                     SessionCookies.enabled=false;getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",false).apply()
                     android.webkit.CookieManager.getInstance().removeAllCookies{android.webkit.CookieManager.getInstance().flush();status.text="已清除网页 Cookie"}
                     android.webkit.WebStorage.getInstance().deleteAllData()
@@ -417,6 +418,12 @@ class MainActivity:Activity(){
             active=selected.size;errors=0;search.isEnabled=false;more.isEnabled=false
             summary.text="加载第 "+targetPage+" 页"
             selected.forEach{p->
+                if(p==Platform.XIAOHONGSHU){
+                    if(reset)results.addView(button("小红书 · 打开官方直播广场"){openOfficial(p,word)})
+                    active--
+                    if(active==0){summary.text="小红书直播发现使用官方直播广场";search.isEnabled=true;more.isEnabled=false}
+                    return@forEach
+                }
                 discoveryExecutor.submit{
                     val response=runCatching{Discovery.load(p,word,targetPage)}
                     runOnUiThread{
@@ -516,6 +523,7 @@ class MainActivity:Activity(){
     }
     private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room,automatic:Boolean=false){
+        if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){openOfficial(r.platform,"");return}
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         task?.cancel(true);val ticket=++generation
         release()
@@ -624,9 +632,11 @@ class MainActivity:Activity(){
     }
     private fun browserRoom(r:Room){
         if(r.platform==Platform.DIRECT){status.text="媒体直链请直接播放";return}
+        if(r.platform==Platform.XIAOHONGSHU){runCatching{startActivityForResult(Intent(this,OfficialWebActivity::class.java).putExtra("platform",r.platform.name).putExtra("url",XhsLinks.page(r)),204)}.onFailure{status.text="无法打开小红书直播页"};return}
         runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(r.page())))}.onFailure{status.text="未找到浏览器"}
     }
     private fun favoriteRoom(r:Room){
+        if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){status.text="直播广场请在发现页面打开，不能作为具体主播收藏";return}
         if(r.platform==Platform.DIRECT){status.text="暂不收藏带临时令牌的媒体直链";return}
         if(favorites.contains(r)){status.text="已收藏该直播间";return}
         if(favorites.size>=FavoriteStore.MAX){status.text="收藏已达上限";return}

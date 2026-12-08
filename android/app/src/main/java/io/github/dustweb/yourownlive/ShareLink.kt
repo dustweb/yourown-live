@@ -2,6 +2,7 @@ package io.github.dustweb.yourownlive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 object ShareLink {
@@ -11,12 +12,16 @@ object ShareLink {
         val extracted=RoomInput.extract(value)
         if(!RoomInput.shortLink(extracted))return RoomInput.parse(extracted,selected)
         var url=extracted.toHttpUrl()
+        val xhs=XhsLinks.isShort(url.host)
         repeat(6){
-            require(url.isHttps && url.host in hosts && url.port==443 && url.username.isEmpty() && url.password.isEmpty()){"短链接跳转地址不受支持"}
-            if(url.host=="live.bilibili.com"||url.host=="live.douyin.com")return RoomInput.parse(url.toString(),selected)
+            val allowed=if(xhs)XhsLinks.isShort(url.host)||XhsLinks.isHost(url.host) else url.host in hosts
+            require(url.isHttps&&allowed&&url.port==443&&url.username.isEmpty()&&url.password.isEmpty()){"短链接跳转地址不受支持"}
+            if(xhs&&XhsLinks.isHost(url.host)){
+                if(XhsLinks.id(URI(url.toString()))!=null)return RoomInput.parse(url.toString(),Platform.XIAOHONGSHU)
+            }else if(!xhs&&(url.host=="live.bilibili.com"||url.host=="live.douyin.com"))return RoomInput.parse(url.toString(),selected)
             val next=client.newCall(Request.Builder().url(url).header("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36").build()).execute().use { response ->
                 check(response.code in 300..399){"短链接未跳转到直播间，请复制实际直播间链接"}
-                response.header("Location") ?: error("短链接没有跳转地址")
+                response.header("Location")?:error("短链接没有跳转地址")
             }
             url=url.resolve(next)?:error("短链接跳转无效")
         }

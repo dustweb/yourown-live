@@ -17,7 +17,7 @@ class WatchHistory {
         val obj=runCatching{JSONObject(raw)}.getOrNull()?:return
         seconds.clear()
         for(k in obj.keys().asSequence().take(1000)){
-            if(k.matches(Regex("^(BILIBILI|HUYA|DOUYU|DOUYIN):[A-Za-z0-9_-]{1,100}$")))seconds[k]=obj.optLong(k,0).coerceIn(0,315_576_000L)
+            if(k.matches(Regex("^(BILIBILI|HUYA|DOUYU|DOUYIN|XIAOHONGSHU):[A-Za-z0-9_-]{1,100}$")))seconds[k]=obj.optLong(k,0).coerceIn(0,315_576_000L)
         }
     }
     fun dump():String=JSONObject().also{j->seconds.forEach{(k,v)->j.put(k,v)}}.toString()

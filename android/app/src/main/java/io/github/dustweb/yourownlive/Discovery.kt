@@ -92,6 +92,7 @@ object Discovery {
                     }
                 }
             }
+            Platform.XIAOHONGSHU->error("小红书直播发现使用官方直播广场")
             Platform.DIRECT->emptyList()
         }
         return result.distinctBy{it.room}.take(50)
@@ -103,6 +104,7 @@ object Discovery {
             Platform.HUYA->if(keyword.isBlank())"https://www.huya.com/" else "https://www.huya.com/search?hsk="+q
             Platform.DOUYU->if(keyword.isBlank())"https://www.douyu.com/" else "https://www.douyu.com/search/?kw="+q
             Platform.DOUYIN->if(keyword.isBlank())"https://live.douyin.com/" else "https://www.douyin.com/search/"+q+"?type=live"
+            Platform.XIAOHONGSHU->"https://www.xiaohongshu.com/livelist"
             Platform.DIRECT->error("无平台")
         }
     }

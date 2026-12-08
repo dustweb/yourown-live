@@ -17,7 +17,7 @@ class OfficialWebActivity:Activity(){
     private lateinit var platform:Platform
     private lateinit var currentUrl:TextView
     private fun allowed(url:Uri):Boolean{
-        val domain=when(platform){Platform.BILIBILI->"bilibili.com";Platform.HUYA->"huya.com";Platform.DOUYU->"douyu.com";Platform.DOUYIN->"douyin.com";else->return false}
+        val domain=when(platform){Platform.BILIBILI->"bilibili.com";Platform.HUYA->"huya.com";Platform.DOUYU->"douyu.com";Platform.DOUYIN->"douyin.com";Platform.XIAOHONGSHU->"xiaohongshu.com";else->return false}
         val host=url.host?.lowercase()?:return false
         return url.scheme=="https"&&url.userInfo==null&&(host==domain||host.endsWith("."+domain))
     }
