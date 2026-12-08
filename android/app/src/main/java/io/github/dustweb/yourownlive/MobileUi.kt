@@ -80,7 +80,7 @@ class MobileUi(private val context:Context){
     }
     fun field(view:EditText):EditText=view.apply{
         background=shape(bg,12,line)
-        setTextColor(text);setHintTextColor(0xff8293a8.toInt())
+        setTextColor(MobileUi.text);setHintTextColor(0xff8293a8.toInt())
         setPadding(dp(12),dp(11),dp(12),dp(11));minHeight=dp(46)
         textSize=14f
     }

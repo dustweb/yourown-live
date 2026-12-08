@@ -198,7 +198,7 @@ class MainActivity:Activity(){
         root.addView(notice)
         val pages=FrameLayout(this)
         watchPage=column().apply{setPadding(dp(14),dp(2),dp(14),dp(12))}
-        watchScroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false;isVerticalScrollBarEnabled=false;addView(watchPage,ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))}
+        watchScroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false;isVerticalScrollBarEnabled=false;addView(watchPage,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))}
         pages.addView(watchScroll,FrameLayout.LayoutParams(-1,-1))
         buildWatchPage()
         lower=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
@@ -385,7 +385,7 @@ class MainActivity:Activity(){
             Triple("观看统计","查看累计观看时长",{showHistory()})
         ))
         group("支持与诊断",listOf(Triple("播放诊断","查看解码、线路与最近错误",{diagnostics()})))
-        settingsPage.addView(content,ScrollView.LayoutParams(-1,-2))
+        settingsPage.addView(content,FrameLayout.LayoutParams(-1,-2))
     }
     private fun refreshMini(){
         if(!::miniBar.isInitialized||!::miniAction.isInitialized)return
