@@ -10,7 +10,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Guest read-only chat. Keep network work off the UI thread and bound all queues.
-class ChatSession(private val room:Room,private val onStatus:(String)->Unit,private val onMessage:(ChatMessage)->Unit):AutoCloseable{
+class ChatSession(private val context:android.content.Context,private val room:Room,private val onStatus:(String)->Unit,private val onMessage:(ChatMessage)->Unit):AutoCloseable{
     private data class Endpoint(val url:String,val headers:Map<String,String>,val auth:List<ByteArray>,val beat:ByteArray,val seconds:Long)
     private val running=AtomicBoolean(true)
     private val scheduler=Executors.newSingleThreadScheduledExecutor()
@@ -44,6 +44,7 @@ class ChatSession(private val room:Room,private val onStatus:(String)->Unit,priv
                         Platform.BILIBILI->ChatCodec.bili(bytes.toByteArray())
                         Platform.DOUYU->ChatCodec.douyu(bytes.toByteArray())
                         Platform.HUYA->ChatCodec.huya(bytes.toByteArray())
+                        Platform.DOUYIN->DouyinChat.decode(bytes.toByteArray()).let{decoded->decoded.ack?.let{webSocket.send(it.toByteString())};decoded.messages}
                         else->emptyList()
                     }
                     decoded.take(200).forEach{if(running.get())onMessage(it)}
@@ -100,6 +101,7 @@ class ChatSession(private val room:Room,private val onStatus:(String)->Unit,priv
                 require(uid.isNotBlank()&&uid.all{it.isDigit()})
                 Endpoint("wss://cdnws.api.huya.com/",mapOf("User-Agent" to ua),listOf(ChatCodec.huyaJoin(uid)),ChatCodec.huyaHeartbeat(),55)
             }
+            Platform.DOUYIN->{val e=DouyinChat.endpoint(context,room);Endpoint(e.url,e.headers,emptyList(),DouyinChat.heartbeat(),10)}
             else->error("当前平台暂未支持直连弹幕")
         }
     }

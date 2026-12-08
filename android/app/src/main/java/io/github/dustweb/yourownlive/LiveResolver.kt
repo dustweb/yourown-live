@@ -29,7 +29,7 @@ object LiveResolver {
                 jar.entries.removeAll{it.value.expiresAt<=System.currentTimeMillis()}
             }
             @Synchronized override fun loadForRequest(url:HttpUrl)=jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}
-        }).build()
+        }).addNetworkInterceptor{chain->SessionCookies.intercept(chain)}.build()
     private fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
@@ -169,7 +169,7 @@ object LiveResolver {
         val ref="https://www.douyu.com/"+rid
         val code=json("https://www.douyu.com/swf_api/homeH5Enc?rids="+enc(rid),ref).optJSONObject("data")?.optString("room"+rid).orEmpty()
         check(code.isNotBlank()){"斗鱼未返回签名脚本"}
-        val did="10000000000000000000000000001501"
+        val did=SessionCookies.douyuDid()?: "10000000000000000000000000001501"
         val signed=DouyuSandbox.sign(code,rid,did,System.currentTimeMillis()/1000)
         check(signed.isNotBlank()&&signed.length<8192){"斗鱼签名失败"}
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
@@ -201,7 +201,7 @@ object LiveResolver {
         check(list.isNotEmpty()){"斗鱼未发现可用 HTTPS 流"}
         return Resolved(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播",list.distinctBy{it.url})
     }
-    private fun douyinRoom(r:Room):JSONObject{
+    internal fun douyinRoom(r:Room):JSONObject{
         val ref=r.page()
         val query="aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=136.0.0.0&web_rid="+enc(r.id)
         // Anonymous session only. Do not reuse or import logged-in accounts.

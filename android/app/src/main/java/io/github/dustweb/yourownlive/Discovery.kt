@@ -20,8 +20,8 @@ object Discovery {
             val body=it.body?:error("平台无响应")
             val source=body.source()
             check(source.request(1)){"平台返回空响应"}
+            require(!source.request(4L*1024*1024+1)){"平台响应过大"}
             val text=source.readUtf8()
-            require(text.length<=4*1024*1024){"平台响应过大"}
             JSONObject(text)
         }
     }

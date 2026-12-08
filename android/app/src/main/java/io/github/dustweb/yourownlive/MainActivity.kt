@@ -167,6 +167,7 @@ class MainActivity:Activity(){
         video=PlayerView(this).apply{useController=true;keepScreenOn=true;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)}
         playerFrame=FrameLayout(this)
         playerFrame.addView(video,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
+        SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
         danmakuOptions=loadDanmakuOptions()
         danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
@@ -280,8 +281,8 @@ class MainActivity:Activity(){
     private fun toggleChat(){
         val room=current
         if(chatEnabled){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
-        if(room==null||room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA)){
-            status.text="请先打开B站、斗鱼或虎牙直播间；抖音弹幕暂未支持"
+        if(room==null||room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)){
+            status.text="请先打开四平台直播间；弹幕连接取决于平台接口"
             return
         }
         chatEnabled=true;chatToggle.text="关闭弹幕";startChat(room)
@@ -289,12 +290,12 @@ class MainActivity:Activity(){
     private fun startChat(room:Room){
         clearChat()
         if(!chatEnabled)return
-        if(room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA)){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
+        if(room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)){stopChat();chatToggle.text="弹幕";chatBox.visibility=View.GONE;return}
         val ticket=++chatGeneration
         chatBox.visibility=if(isInPictureInPictureMode||wide)View.GONE else View.VISIBLE
         danmakuView.visibility=if(isInPictureInPictureMode||!danmakuOptions.scrolling)View.GONE else View.VISIBLE
         chatStatus.text="连接弹幕中";chatText.text=""
-        chat=ChatSession(room,{s->runOnUiThread{if(ticket==chatGeneration&&chatEnabled&&!isDestroyed)chatStatus.text=s}},{m->
+        chat=ChatSession(applicationContext,room,{s->runOnUiThread{if(ticket==chatGeneration&&chatEnabled&&!isDestroyed)chatStatus.text=s}},{m->
             if(ticket==chatGeneration&&chatEnabled){
                 if(chatSize.incrementAndGet()<=160)chatQueue.offer(m)else chatSize.decrementAndGet()
             }
@@ -327,8 +328,8 @@ class MainActivity:Activity(){
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
     private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu()}
+        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态")){_,i->
+            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu();5->openDual();6->loginMenu()}
         }.show()
     }
     private fun officialMenu(){
@@ -336,7 +337,34 @@ class MainActivity:Activity(){
         AlertDialog.Builder(this).setTitle("官方平台（网页）").setItems(platforms.map{it.label}.toTypedArray()){_,i->openOfficial(platforms[i],"")}.show()
     }
     private fun openOfficial(p:Platform,q:String){
-        runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(Discovery.official(p,q))))}.onFailure{status.text="无法打开官方网页"}
+        runCatching{startActivityForResult(Intent(this,OfficialWebActivity::class.java).putExtra("platform",p.name).putExtra("url",Discovery.official(p,q)),204)}.onFailure{status.text="无法打开官方网页"}
+    }
+    private fun openDual(){
+        val r=current
+        val intent=Intent(this,DualActivity::class.java)
+        if(r!=null)intent.putExtra("platform",r.platform.name).putExtra("id",r.id)
+        startActivity(intent)
+    }
+    private fun loginMenu(){
+        val options=arrayOf("B站 官方网页登录","斗鱼 官方网页登录","虎牙 官方网页登录","抖音 官方网页登录",if(SessionCookies.enabled)"关闭 B站/斗鱼取流登录态" else "启用 B站/斗鱼取流登录态（实验）","清除应用内全部网页登录数据")
+        AlertDialog.Builder(this).setTitle("平台账号").setItems(options){_,i->
+            when(i){
+                0->openOfficial(Platform.BILIBILI,"")
+                1->openOfficial(Platform.DOUYU,"")
+                2->openOfficial(Platform.HUYA,"")
+                3->openOfficial(Platform.DOUYIN,"")
+                4->{
+                    SessionCookies.enabled=!SessionCookies.enabled
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",SessionCookies.enabled).apply()
+                    status.text=if(SessionCookies.enabled)"已允许 B站/斗鱼第一方接口使用本应用网页登录态" else "原生取流恢复游客模式"
+                }
+                5->AlertDialog.Builder(this).setTitle("清除登录数据？").setMessage("会退出本应用内所有平台网页登录，不影响系统浏览器。").setPositiveButton("清除"){_,_->
+                    SessionCookies.enabled=false;getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",false).apply()
+                    android.webkit.CookieManager.getInstance().removeAllCookies{android.webkit.CookieManager.getInstance().flush();status.text="已清除网页 Cookie"}
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                }.setNegativeButton("取消",null).show()
+            }
+        }.show()
     }
     private fun danmakuSettings(){
         val fields=column().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
@@ -664,6 +692,7 @@ class MainActivity:Activity(){
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==203){if(packageManager.canRequestPackageInstalls())installPending();return}
+        if(requestCode==204){if(resultCode==RESULT_OK&&data!=null){runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{discoveryDialog?.dismiss();open(it)}};return}
         if(resultCode!=RESULT_OK||requestCode !in setOf(EXPORT_CODE,IMPORT_CODE))return
         val uri=data?.data?:return
         if(requestCode==EXPORT_CODE){
