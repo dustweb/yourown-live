@@ -26,6 +26,8 @@ import android.view.inputmethod.InputMethodManager
 import java.io.ByteArrayOutputStream
 import androidx.media3.common.AudioAttributes
 import android.graphics.Color
+import android.text.TextUtils
+import android.content.res.ColorStateList
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -58,7 +60,38 @@ class MainActivity:Activity(){
     private val discoveryExecutor=Executors.newFixedThreadPool(4)
     private val discoveryTasks=ArrayList<Future<*>>()
     private var discoveryGeneration=0
-    private var discoveryDialog:AlertDialog?=null
+    private val ui=MobileUi(this)
+    private val covers=CoverLoader()
+    private var selectedTab=0
+    private var discoveryBuilt=false
+    private var discoveryLoading=false
+    private var discoveryLoaded=false
+    private var discoverFetch:((Boolean)->Unit)?=null
+    private var discoverCancel:(()->Unit)?=null
+    private lateinit var header:LinearLayout
+    private lateinit var navBar:LinearLayout
+    private lateinit var headerTitle:TextView
+    private lateinit var miniBar:LinearLayout
+    private lateinit var miniTitle:TextView
+    private lateinit var miniAction:Button
+    private lateinit var notice:TextView
+    private lateinit var watchPage:LinearLayout
+    private lateinit var watchScroll:ScrollView
+    private lateinit var discoveryPage:LinearLayout
+    private lateinit var settingsPage:ScrollView
+    private lateinit var favoriteCount:TextView
+    private lateinit var groupButton:Button
+    private lateinit var playerInfo:LinearLayout
+    private lateinit var playerTitle:TextView
+    private lateinit var playerMeta:TextView
+    private lateinit var idleStage:LinearLayout
+    private lateinit var idleTitle:TextView
+    private lateinit var idleCaption:TextView
+    private lateinit var idleProgress:ProgressBar
+    private lateinit var idleDiscover:Button
+    private var resolving=false
+    private val navItems=ArrayList<Triple<LinearLayout,ImageView,TextView>>()
+    private var restoringPage=false
     private val chatHandler=Handler(Looper.getMainLooper())
     private val chatInbox=ChatInbox()
     private val chatFlushToken=Any()
@@ -140,105 +173,292 @@ class MainActivity:Activity(){
     }
     private val EXPORT_CODE=201
     private val IMPORT_CODE=202
-    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
-    private fun label(s:String,size:Float=14f)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.WHITE);setPadding(dp(4),dp(5),dp(4),dp(5))}
-    private fun button(s:String,f:()->Unit)=Button(this).apply{text=s;textSize=12f;isAllCaps=false;minHeight=dp(42);minimumHeight=dp(42);minWidth=0;minimumWidth=0;setPadding(dp(5),dp(3),dp(5),dp(3));setOnClickListener{f()}}
-    private fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-    private fun add(r:LinearLayout,b:Button){r.addView(b,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))}
+    private fun dp(n:Int)=ui.dp(n)
+    private fun label(s:String,size:Float=14f)=ui.label(s,size).apply{setPadding(dp(3),dp(4),dp(3),dp(4))}
+    private fun button(s:String,f:()->Unit)=ui.button(s,compact=true,action=f)
+    private fun column()=ui.column()
+    private fun row()=ui.row()
+    private fun add(r:LinearLayout,b:Button)=ui.addWeight(r,b)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        root=column().apply{setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(Color.rgb(20,23,28))}
-        top=column()
-        val titleRow=row()
-        val version=packageManager.getPackageInfo(packageName,0).versionName?:"unknown"
-        titleRow.addView(label("YourOwn Live "+version,17f),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-        titleRow.addView(button("检查更新"){checkUpdate()})
-        top.addView(titleRow)
-        val homeTools=row()
-        add(homeTools,button("发现 / 搜索"){discover()})
-        add(homeTools,button("设置"){settingsMenu()})
-        top.addView(homeTools)
+        root=column().apply{setBackgroundColor(MobileUi.bg)}
+        header=row().apply{setPadding(dp(18),dp(12),dp(18),dp(11))}
+        val logo=ui.icon(R.drawable.ic_nav_live,MobileUi.accent).apply{background=ui.shape(MobileUi.raised,13);setPadding(dp(8),dp(8),dp(8),dp(8))}
+        header.addView(logo,LinearLayout.LayoutParams(dp(42),dp(42)))
+        val brand=column().apply{setPadding(dp(11),0,0,0)}
+        brand.addView(ui.label("YourOwn Live",21f,MobileUi.text,true))
+        brand.addView(ui.gap(5))
+        headerTitle=ui.label("五平台聚合直播",12f,MobileUi.muted);brand.addView(headerTitle)
+        header.addView(brand,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+        header.addView(ui.button("发现",primary=true,compact=true){selectTab(1)})
+        root.addView(header)
+        notice=ui.label("",12f,MobileUi.accent).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;visibility=View.GONE;setPadding(dp(18),dp(5),dp(18),dp(5))}
+        root.addView(notice)
+        val pages=FrameLayout(this)
+        watchPage=column().apply{setPadding(dp(14),dp(2),dp(14),dp(12))}
+        watchScroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false;isVerticalScrollBarEnabled=false;addView(watchPage,ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))}
+        pages.addView(watchScroll,FrameLayout.LayoutParams(-1,-1))
+        buildWatchPage()
+        lower=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
+        pages.addView(lower,FrameLayout.LayoutParams(-1,-1))
+        buildFavoritesPage()
+        discoveryPage=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
+        pages.addView(discoveryPage,FrameLayout.LayoutParams(-1,-1))
+        settingsPage=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;visibility=View.GONE}
+        pages.addView(settingsPage,FrameLayout.LayoutParams(-1,-1))
+        buildSettingsPage()
+        root.addView(pages,LinearLayout.LayoutParams(-1,0,1f))
+        miniBar=row().apply{background=ui.shape(MobileUi.surface,14,MobileUi.line);setPadding(dp(12),dp(8),dp(8),dp(8));visibility=View.GONE}
+        miniBar.addView(ui.icon(R.drawable.ic_nav_live,MobileUi.accent),LinearLayout.LayoutParams(dp(24),dp(24)))
+        miniTitle=ui.label("",12f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(10),0,dp(8),0)}
+        miniBar.addView(miniTitle,LinearLayout.LayoutParams(0,-2,1f))
+        miniBar.setOnClickListener{selectTab(0)}
+        miniAction=ui.button("继续",compact=true){val p=player;if(p==null)current?.let{open(it)}else if(p.playWhenReady)p.pause()else p.play()}
+        miniBar.addView(miniAction)
+        root.addView(miniBar,LinearLayout.LayoutParams(-1,-2).apply{setMargins(dp(14),0,dp(14),dp(6))})
+        navBar=row().apply{setBackgroundColor(MobileUi.surface);setPadding(dp(5),dp(5),dp(5),dp(6))}
+        val tabs=listOf("直播","发现","收藏","设置")
+        val icons=listOf(R.drawable.ic_nav_live,R.drawable.ic_nav_discover,R.drawable.ic_nav_favorite,R.drawable.ic_nav_settings)
+        tabs.forEachIndexed{i,title->
+            val tab=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=title;setPadding(0,dp(6),0,dp(6))}
+            val icon=ui.icon(icons[i])
+            val caption=ui.label(title,11f,MobileUi.muted,true).apply{gravity=Gravity.CENTER}
+            tab.addView(icon,LinearLayout.LayoutParams(dp(24),dp(24)))
+            tab.addView(ui.gap(5));tab.addView(caption)
+            navItems.add(Triple(tab,icon,caption))
+            tab.setOnClickListener{selectTab(i)}
+            navBar.addView(tab,LinearLayout.LayoutParams(0,dp(62),1f).apply{marginStart=dp(3);marginEnd=dp(3)})
+        }
+        root.addView(navBar,LinearLayout.LayoutParams(-1,-2))
+        setContentView(root)
+        wide=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+        load();render();LiveReminders.sync(this)
+        history.restore(getPreferences(MODE_PRIVATE).getString("watchHistory","{}").orEmpty())
+        status.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+                if(selectedTab!=0){notice.text=s;notice.visibility=if(s.isNullOrBlank())View.GONE else View.VISIBLE}
+                refreshMini()
+            }
+            override fun afterTextChanged(s:Editable?){}
+        })
+        selectTab(0);receiveShare(intent)
+    }
+    private fun buildWatchPage(){
+        top=ui.card(12)
+        val title=ui.section("打开直播间","粘贴分享链接，或选择平台后输入房间号")
+        top.addView(title);top.addView(ui.gap(12))
         val entry=row()
-        platform=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,Platform.entries.map{it.label})}
-        entry.addView(platform,LinearLayout.LayoutParams(dp(100),ViewGroup.LayoutParams.WRAP_CONTENT))
-        input=EditText(this).apply{hint="房间号 / HTTPS 直播链接";isSingleLine=true;textSize=14f}
-        entry.addView(input,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-        top.addView(entry)
+        platform=ui.spinner(Platform.entries.map{it.label})
+        entry.addView(platform,LinearLayout.LayoutParams(dp(100),-2))
+        input=ui.field(EditText(this).apply{hint="直播链接 / 房间号";isSingleLine=true;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_GO})
+        entry.addView(input,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)})
+        input.setOnEditorActionListener{_,action,_->
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_GO){resolveInput{open(it)};true}else false
+        }
+        top.addView(entry);top.addView(ui.gap(9))
         val actions=row()
-        add(actions,button("播放"){resolveInput{open(it)}})
-        add(actions,button("收藏"){resolveInput{favoriteRoom(it)}})
-        add(actions,button("官方网页"){resolveInput{browserRoom(it)}})
-        top.addView(actions);root.addView(top)
-        video=PlayerView(this).apply{useController=true;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)}
-        playerFrame=FrameLayout(this)
-        playerFrame.addView(video,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
+        ui.addWeight(actions,ui.button("进入直播",primary=true){resolveInput{open(it)}},1.5f)
+        add(actions,button("＋ 收藏"){resolveInput{favoriteRoom(it)}})
+        add(actions,button("网页"){resolveInput{browserRoom(it)}})
+        top.addView(actions);watchPage.addView(top);watchPage.addView(ui.gap(10))
+        playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+        video=PlayerView(this).apply{useController=true;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
+        playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
+        idleStage=column().apply{gravity=Gravity.CENTER;background=ui.shape(MobileUi.surface,0);setPadding(dp(16),dp(12),dp(16),dp(12))}
+        val symbol=ui.icon(R.drawable.ic_nav_live,MobileUi.accent)
+        idleStage.addView(symbol,LinearLayout.LayoutParams(dp(48),dp(42)))
+        idleStage.addView(ui.gap(10))
+        idleTitle=ui.label("准备观看直播",19f,MobileUi.text,true).apply{gravity=Gravity.CENTER}
+        idleStage.addView(idleTitle);idleStage.addView(ui.gap(7))
+        idleCaption=ui.label("虎牙 · 斗鱼 · B站 · 抖音 · 小红书",12f,MobileUi.muted).apply{gravity=Gravity.CENTER;maxLines=2}
+        idleStage.addView(idleCaption);idleStage.addView(ui.gap(12))
+        idleProgress=ProgressBar(this).apply{indeterminateTintList=ColorStateList.valueOf(MobileUi.accent);visibility=View.GONE}
+        idleStage.addView(idleProgress,LinearLayout.LayoutParams(dp(28),dp(28)))
+        idleDiscover=ui.button("浏览直播广场",primary=true,compact=true){selectTab(1)}
+        idleStage.addView(idleDiscover)
+        playerFrame.addView(idleStage,FrameLayout.LayoutParams(-1,-1))
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
         LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
         danmakuOptions=loadDanmakuOptions()
         danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
-        playerFrame.addView(danmakuView,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
-        voiceStage=column().apply{gravity=Gravity.CENTER;setBackgroundColor(Color.rgb(28,33,42));visibility=View.GONE;setPadding(dp(12),dp(8),dp(12),dp(8))}
-        voiceStage.addView(label("♫  语音直播",22f))
-        voiceTitle=label("",15f).apply{gravity=Gravity.CENTER;maxLines=2}
-        voiceStage.addView(voiceTitle)
+        playerFrame.addView(danmakuView,FrameLayout.LayoutParams(-1,-1))
+        voiceStage=column().apply{gravity=Gravity.CENTER;setBackgroundColor(MobileUi.surface);visibility=View.GONE;setPadding(dp(10),dp(5),dp(10),dp(5))}
+        voiceStage.addView(ui.label("♫  语音直播",21f,MobileUi.accent,true))
+        voiceStage.addView(ui.gap(6))
+        voiceTitle=ui.label("",15f).apply{gravity=Gravity.CENTER;maxLines=2};voiceStage.addView(voiceTitle)
+        val voiceActions=row()
         voicePause=button("暂停"){player?.let{if(it.playWhenReady)it.pause()else it.play()}}
-        voiceStage.addView(voicePause)
-        voiceStage.addView(button("恢复画面"){toggleVoice()})
+        add(voiceActions,voicePause);add(voiceActions,button("恢复画面"){toggleVoice()})
+        voiceStage.addView(voiceActions)
         voiceStage.addView(button("官方连麦舞台"){current?.let{browserRoom(it)}})
-        playerFrame.addView(voiceStage,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(playerFrame,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220)))
+        playerFrame.addView(voiceStage,FrameLayout.LayoutParams(-1,-1))
+        watchPage.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()))
         installGestures()
-        status=label("输入直播间链接开始播放");root.addView(status)
+        playerInfo=ui.card(12)
+        playerTitle=ui.label("暂无播放",17f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+        playerMeta=ui.label("选择直播间开始观看",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
+        playerInfo.addView(playerTitle);playerInfo.addView(ui.gap(5));playerInfo.addView(playerMeta);playerInfo.addView(ui.gap(7));playerInfo.addView(status)
         voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
         voiceHint=button("疑似语音直播画面 · 切换语音模式"){toggleVoice()}.apply{visibility=View.GONE}
-        root.addView(voiceHint)
+        playerInfo.addView(voiceHint);playerInfo.addView(ui.gap(11))
         controls=row()
-        lines=button("线路 / 画质"){choose()}.apply{isEnabled=false}
+        lines=button("画质 / 线路"){choose()}.apply{isEnabled=false}
         add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:resolveInput{open(it)}})
-        add(controls,button("横竖屏"){rotate()});root.addView(controls)
+        add(controls,button("全屏"){rotate()});playerInfo.addView(controls)
+        playerInfo.addView(ui.gap(7))
         extraControls=row()
         add(extraControls,button("画中画"){enterPip()})
-        add(extraControls,button("分享直播间"){shareRoom()})
-        chatToggle=button("弹幕"){toggleChat()}
-        add(extraControls,chatToggle)
-        voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE}
-        add(extraControls,voiceToggle)
-        root.addView(extraControls)
-        chatBox=column().apply{visibility=View.GONE}
-        chatStatus=label("实时聊天",12f);chatText=label("",12f).apply{maxLines=8}
-        chatBox.addView(chatStatus);chatBox.addView(chatText)
-        root.addView(chatBox)
-        lower=column()
-        val favoriteHeader=row()
-        favoriteHeader.addView(label("我的收藏",17f),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-        refreshButton=button("刷新开播"){refreshFavorites()}
-        favoriteHeader.addView(refreshButton)
-        lower.addView(favoriteHeader)
-        favoriteFilter=EditText(this).apply{
-            hint="搜索收藏：名称、房间号、分组"
-            isSingleLine=true;textSize=13f
+        add(extraControls,button("分享"){shareRoom()})
+        chatToggle=button("弹幕"){toggleChat()};add(extraControls,chatToggle)
+        voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE};add(extraControls,voiceToggle)
+        playerInfo.addView(extraControls)
+        watchPage.addView(playerInfo);watchPage.addView(ui.gap(10))
+        chatBox=ui.card(12).apply{visibility=View.GONE}
+        chatBox.addView(ui.label("实时弹幕",16f,MobileUi.text,true));chatBox.addView(ui.gap(6))
+        chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.label("",13f,MobileUi.muted).apply{maxLines=8}
+        chatBox.addView(chatStatus);chatBox.addView(ui.gap(8));chatBox.addView(chatText)
+        watchPage.addView(chatBox)
+    }
+    private fun portraitVideoHeight()=((resources.displayMetrics.widthPixels-dp(28))*9/16).coerceIn(dp(180),dp(300))
+    private fun buildFavoritesPage(){
+        val head=row()
+        val titles=column()
+        titles.addView(ui.label("我的收藏",23f,MobileUi.text,true));titles.addView(ui.gap(5))
+        favoriteCount=ui.label("0 个直播间",12f,MobileUi.muted);titles.addView(favoriteCount)
+        head.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+        refreshButton=ui.button("刷新开播",primary=true,compact=true){refreshFavorites()}
+        head.addView(refreshButton);lower.addView(head);lower.addView(ui.gap(14))
+        favoriteFilter=ui.field(EditText(this).apply{
+            hint="搜索名称、房间号或分组";isSingleLine=true
             addTextChangedListener(object:TextWatcher{
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(::list.isInitialized){chatHandler.removeCallbacks(filterRefresh);chatHandler.postDelayed(filterRefresh,120)}}
                 override fun afterTextChanged(s:Editable?){}
             })
-        }
-        lower.addView(favoriteFilter)
+        })
+        lower.addView(favoriteFilter);lower.addView(ui.gap(10))
         val tools=row()
-        add(tools,button("分组"){chooseGroup()})
-        val live=button("全部"){liveOnly=!liveOnly;render()}
-        live.setOnClickListener{liveOnly=!liveOnly;live.text=if(liveOnly)"仅直播" else "全部";render()}
-        add(tools,live)
-        add(tools,button("备份"){backupMenu()})
-        add(tools,button("统计"){showHistory()})
-        lower.addView(tools)
+        groupButton=button("全部分组"){chooseGroup()}
+        add(tools,groupButton)
+        val live=button("全部状态"){}
+        live.setOnClickListener{liveOnly=!liveOnly;live.text=if(liveOnly)"仅直播" else "全部状态";ui.styleButton(live,liveOnly);render()}
+        add(tools,live);add(tools,button("备份"){backupMenu()});add(tools,button("统计"){showHistory()})
+        lower.addView(tools);lower.addView(ui.gap(8))
         favoriteAdapter=FavoriteAdapter()
-        list=ListView(this).apply{dividerHeight=0;adapter=favoriteAdapter;isFocusable=false}
-        lower.addView(list,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        root.addView(lower,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        setContentView(root);load();render();LiveReminders.sync(this);history.restore(getPreferences(MODE_PRIVATE).getString("watchHistory","{}").orEmpty());receiveShare(intent)
+        list=ListView(this).apply{divider=null;dividerHeight=dp(8);adapter=favoriteAdapter;isFocusable=false;clipToPadding=false;setPadding(0,dp(2),0,dp(12));isVerticalScrollBarEnabled=false;setSelector(android.R.color.transparent)}
+        lower.addView(list,LinearLayout.LayoutParams(-1,0,1f))
+    }
+    private fun buildSettingsPage(){
+        val content=column().apply{setPadding(dp(14),dp(8),dp(14),dp(20))}
+        val version=packageManager.getPackageInfo(packageName,0).versionName?:""
+        content.addView(ui.section("设置","管理播放、账号和应用更新"));content.addView(ui.gap(14))
+        val about=ui.card()
+        about.addView(ui.label("YourOwn Live",22f,MobileUi.accent,true))
+        about.addView(ui.gap(8));about.addView(ui.label("版本 "+version+"   ·   五平台聚合",12f,MobileUi.muted))
+        about.addView(ui.gap(10))
+        val buttons=row()
+        ui.addWeight(buttons,ui.button("检查更新",primary=true){checkUpdate()})
+        ui.addWeight(buttons,ui.button("发布记录"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(UpdateChecker.RELEASES)))}})
+        about.addView(buttons);content.addView(about)
+        fun group(title:String,items:List<Triple<String,String,()->Unit>>){
+            content.addView(ui.gap(19));content.addView(ui.label(title,13f,MobileUi.muted,true));content.addView(ui.gap(9))
+            items.forEachIndexed{i,(name,desc,action)->if(i>0)content.addView(ui.gap(7));content.addView(ui.setting(name,desc,action))}
+        }
+        group("观看体验",listOf(
+            Triple("弹幕设置","字号、透明度、显示区域、屏蔽词",{danmakuSettings()}),
+            Triple("高清解码","H.265 HLS / FLV 实验兼容",{codecMenu()}),
+            Triple("后台听直播","锁屏及通知栏音频控制",{audioMenu()}),
+            Triple("双屏观看","同时播放两个直播间",{openDual()}),
+            Triple("语音模式","关闭视频解码，保留声音",{toggleVoice()}),
+            Triple("小红书语音房识别","识别暗色占位画面并提示",{voiceDetectionMenu()})
+        ))
+        group("账号与收藏",listOf(
+            Triple("平台账号","官方网页登录与取流登录态",{loginMenu()}),
+            Triple("官方平台网页","直接进入各平台直播入口",{officialMenu()}),
+            Triple("开播提醒","为指定收藏主播启用后台查询",{reminderMenu()}),
+            Triple("收藏备份","JSON 导入导出，保留备注与分组",{backupMenu()}),
+            Triple("观看统计","查看累计观看时长",{showHistory()})
+        ))
+        group("支持与诊断",listOf(Triple("播放诊断","查看解码、线路与最近错误",{diagnostics()})))
+        settingsPage.addView(content,ScrollView.LayoutParams(-1,-2))
+    }
+    private fun refreshMini(){
+        if(!::miniBar.isInitialized)return
+        val r=current;val p=player
+        miniBar.visibility=if(selectedTab!=0&&!wide&&!isInPictureInPictureMode&&r!=null)View.VISIBLE else View.GONE
+        miniTitle.text=if(r==null)"" else (result?.title?:r.platform.label+" · "+r.id)+"\n"+when{resolving->"正在连接";p?.isPlaying==true->"播放中 · 返回直播";p!=null->"已暂停 · 返回直播";else->"返回直播间"}
+        miniAction.text=if(p?.playWhenReady==true)"暂停" else "继续"
+        playerTitle.text=result?.title?:r?.let{it.platform.label+" · "+it.id}?:"暂无播放"
+        playerMeta.text=if(r==null)"选择直播间开始观看" else r.platform.label+"   ·   "+when{resolving->"解析中";p?.isPlaying==true->"播放中";p!=null->"已连接";else->"未播放"}
+        playerMeta.setTextColor(if(p?.isPlaying==true)MobileUi.online else MobileUi.muted)
+        idleStage.visibility=if(p==null)View.VISIBLE else View.GONE
+        idleTitle.text=when{resolving->"正在连接直播间";r!=null->"直播间待播放";else->"准备观看直播"}
+        idleCaption.text=if(r==null)"虎牙 · 斗鱼 · B站 · 抖音 · 小红书" else r.platform.label+" · "+r.id.take(40)
+        idleProgress.visibility=if(resolving)View.VISIBLE else View.GONE
+        idleDiscover.visibility=if(resolving)View.GONE else View.VISIBLE
+    }
+    private fun selectTab(index:Int){
+        if(index !in 0..3)return
+        if(selectedTab==1&&index!=1)cancelDiscovery()
+        selectedTab=index
+        notice.visibility=View.GONE
+        if(index==1&&!discoveryBuilt)buildDiscoveryPage()
+        applyPageLayout()
+        if(index==1&&!discoveryLoaded&&!discoveryLoading)discoverFetch?.invoke(true)
+        if(index==1)discoveryAdapter?.notifyDataSetChanged()
+        if(index==2)render()
+        player?.let{
+            it.trackSelectionParameters=it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly||selectedTab!=0).build()
+            updateScreenAwake(it)
+            if(index==0)startVoiceProbe(it)else voiceProbe.stop()
+        }
+    }
+    private fun applyPageLayout(){
+        if(!::navBar.isInitialized)return
+        val pip=isInPictureInPictureMode
+        val full=wide||pip
+        val live=selectedTab==0||full
+        header.visibility=if(full)View.GONE else View.VISIBLE
+        navBar.visibility=if(full)View.GONE else View.VISIBLE
+        if(full||live)notice.visibility=View.GONE
+        headerTitle.text=listOf("五平台聚合直播","探索正在直播的房间","关注你喜欢的主播","个性化你的观看体验")[selectedTab]
+        watchScroll.visibility=if(live)View.VISIBLE else View.GONE
+        discoveryPage.visibility=if(!full&&selectedTab==1)View.VISIBLE else View.GONE
+        lower.visibility=if(!full&&selectedTab==2)View.VISIBLE else View.GONE
+        settingsPage.visibility=if(!full&&selectedTab==3)View.VISIBLE else View.GONE
+        top.visibility=if(full)View.GONE else View.VISIBLE
+        playerInfo.visibility=if(pip)View.GONE else View.VISIBLE
+        playerTitle.visibility=if(wide)View.GONE else View.VISIBLE
+        playerMeta.visibility=if(wide)View.GONE else View.VISIBLE
+        status.visibility=if(wide)View.GONE else View.VISIBLE
+        extraControls.visibility=if(wide)View.GONE else View.VISIBLE
+        chatBox.visibility=if(!full&&live&&chatEnabled)View.VISIBLE else View.GONE
+        danmakuView.visibility=if(!pip&&live&&chatEnabled&&danmakuOptions.scrolling)View.VISIBLE else View.GONE
+        watchPage.setPadding(if(full)0 else dp(14),if(full)0 else dp(2),if(full)0 else dp(14),if(full)0 else dp(12))
+        playerFrame.layoutParams=if(full)LinearLayout.LayoutParams(-1,0,1f)else LinearLayout.LayoutParams(-1,portraitVideoHeight())
+        video.useController=!pip
+        if(pip)video.hideController()
+        navItems.forEachIndexed{i,(tab,icon,caption)->
+            val active=i==selectedTab
+            tab.background=ui.ripple(if(active)MobileUi.raised else MobileUi.surface,15)
+            icon.setColorFilter(if(active)MobileUi.accent else MobileUi.muted)
+            caption.setTextColor(if(active)MobileUi.accent else MobileUi.muted);tab.isSelected=active
+        }
+        refreshMini()
+        if(full)watchScroll.scrollTo(0,0)
+    }
+    override fun onConfigurationChanged(newConfig:Configuration){
+        super.onConfigurationChanged(newConfig)
+        if(!isInPictureInPictureMode){wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;if(wide)selectedTab=0}
+        applyPageLayout()
+    }
+    override fun onBackPressed(){
+        if(wide){rotate();return}
+        if(selectedTab!=0){selectTab(0);return}
+        super.onBackPressed()
     }
     override fun onNewIntent(intent:Intent){
         super.onNewIntent(intent)
@@ -296,16 +516,10 @@ class MainActivity:Activity(){
     }
     override fun onPictureInPictureModeChanged(inPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
-        val show=if(inPictureInPictureMode)View.GONE else View.VISIBLE
-        status.visibility=show;controls.visibility=show;extraControls.visibility=show
-        chatBox.visibility=if(inPictureInPictureMode||wide||!chatEnabled)View.GONE else View.VISIBLE
-        danmakuView.visibility=if(inPictureInPictureMode||!chatEnabled||!danmakuOptions.scrolling)View.GONE else View.VISIBLE
-        if(inPictureInPictureMode){danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE}
-        top.visibility=if(inPictureInPictureMode||wide)View.GONE else View.VISIBLE
-        lower.visibility=top.visibility
-        video.useController=!inPictureInPictureMode
-        if(inPictureInPictureMode)video.hideController()
-        playerFrame.layoutParams=if(inPictureInPictureMode||wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
+        if(inPictureInPictureMode){
+            selectedTab=0;danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
+        }else wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE
+        applyPageLayout()
     }
     private fun toggleChat(){
         val room=current
@@ -378,11 +592,7 @@ class MainActivity:Activity(){
         val prefs=getPreferences(MODE_PRIVATE)
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
-    private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 高清兼容（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面","语音房自动识别","播放诊断")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->codecMenu();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice();9->voiceDetectionMenu();10->diagnostics()}
-        }.show()
-    }
+    private fun settingsMenu(){selectTab(3)}
     private fun codecMenu(){
         val chosen=booleanArrayOf(LiveResolver.preferHevcHls,LiveResolver.preferHevcFlv)
         AlertDialog.Builder(this).setTitle("H.265 高清（实验）")
@@ -424,7 +634,7 @@ class MainActivity:Activity(){
             }.setNegativeButton("取消",null).show()
     }
     private fun startVoiceProbe(p:ExoPlayer){
-        if(voiceDetection==0||voiceOnly||voiceSuppressed||current?.platform!=Platform.XIAOHONGSHU||isInPictureInPictureMode)return
+        if(selectedTab!=0||voiceDetection==0||voiceOnly||voiceSuppressed||current?.platform!=Platform.XIAOHONGSHU||isInPictureInPictureMode)return
         val surface=video.videoSurfaceView as? android.view.SurfaceView?:return
         voiceProbe.start(surface,{player===p&&p.isPlaying&&!voiceOnly&&!voiceSuppressed&&!isInPictureInPictureMode&&current?.platform==Platform.XIAOHONGSHU}){
             if(player!==p||voiceSuppressed)return@start
@@ -457,11 +667,11 @@ class MainActivity:Activity(){
     private fun toggleVoice(){
         val p=player
         if(p==null){status.text="请先开始播放";return}
-        voiceOnly=!voiceOnly;voiceSuppressed=true;voiceProbe.stop();voiceHint.visibility=View.GONE
+        selectTab(0);voiceOnly=!voiceOnly;voiceSuppressed=true;voiceProbe.stop();voiceHint.visibility=View.GONE
         applyVoice(p)
     }
     private fun applyVoice(p:ExoPlayer){
-        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly).build()
+        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly||selectedTab!=0).build()
         voiceToggle.text=if(voiceOnly)"恢复画面" else "语音模式"
         voiceToggle.visibility=if(current?.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
         voiceTitle.text=result?.anchor?.ifBlank{result?.title.orEmpty()}?:result?.title.orEmpty()
@@ -534,73 +744,143 @@ class MainActivity:Activity(){
             danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
         }.setNegativeButton("取消",null).show()
     }
-    private fun discover(){
+    private data class DiscoverTile(val platform:Platform,val room:DiscoverRoom?,val title:String,val subtitle:String,val keyword:String="")
+    private data class DiscoverHolder(val image:ImageView,val badge:TextView,val title:TextView,val subtitle:TextView,val action:Button)
+    private var discoveryAdapter:DiscoverAdapter?=null
+    private inner class DiscoverAdapter:BaseAdapter(){
+        private var items:List<DiscoverTile> = emptyList()
+        fun submit(next:List<DiscoverTile>){items=next.toList();notifyDataSetChanged()}
+        override fun getCount()=items.size
+        override fun getItem(position:Int)=items[position]
+        override fun getItemId(position:Int)=position.toLong()
+        override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
+            val v=convertView as? LinearLayout?:column().apply{
+                background=ui.ripple(MobileUi.surface,16,MobileUi.line);setPadding(dp(8),dp(8),dp(8),dp(8))
+                val frame=FrameLayout(this@MainActivity).apply{background=ui.shape(MobileUi.raised,11);clipToOutline=true}
+                val cover=ImageView(this@MainActivity)
+                frame.addView(cover,FrameLayout.LayoutParams(-1,-1))
+                val badge=ui.label("",11f,MobileUi.text,true).apply{setPadding(dp(7),dp(5),dp(7),dp(5))}
+                frame.addView(badge,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(6),dp(6),0,0)})
+                addView(frame,LinearLayout.LayoutParams(-1,dp(100)))
+                addView(ui.gap(9))
+                val title=ui.label("",14f,MobileUi.text,true).apply{maxLines=2;minLines=2;ellipsize=TextUtils.TruncateAt.END}
+                val sub=ui.label("",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+                addView(title);addView(ui.gap(5));addView(sub);addView(ui.gap(9))
+                val action=button(""){};addView(action,LinearLayout.LayoutParams(-1,-2))
+                tag=DiscoverHolder(cover,badge,title,sub,action)
+            }
+            val h=v.tag as DiscoverHolder;val tile=getItem(position)
+            h.badge.text=tile.platform.label
+            h.badge.background=ui.shape(0xe6101822.toInt(),8)
+            h.badge.setTextColor(MobileUi.platformColor(tile.platform))
+            h.title.text=tile.title;h.subtitle.text=tile.subtitle
+            covers.bind(h.image,tile.room?.cover.orEmpty(),tile.platform)
+            val room=tile.room
+            h.action.text=if(room==null)"打开网页" else if(room.room in favorites)"已收藏" else "＋ 收藏"
+            ui.styleButton(h.action,room==null)
+            h.action.setOnClickListener{
+                if(room==null)openOfficial(tile.platform,tile.keyword)else{favoriteRoom(room.room);notifyDataSetChanged()}
+            }
+            v.setOnClickListener{if(room==null)openOfficial(tile.platform,tile.keyword)else open(room.room)}
+            v.isClickable=true
+            return v
+        }
+    }
+    private fun discover(){selectTab(1)}
+    private fun cancelDiscovery(){
+        ++discoveryGeneration;discoveryTasks.forEach{it.cancel(true)};discoveryTasks.clear()
+        covers.cancelAll()
+        if(discoveryLoading){discoveryLoading=false;discoverCancel?.invoke()}
+    }
+    private fun buildDiscoveryPage(){
+        if(discoveryBuilt)return
+        discoveryBuilt=true
+        discoveryPage.addView(ui.section("直播发现","搜索主播、查看热门直播"));discoveryPage.addView(ui.gap(13))
+        val keyword=ui.field(EditText(this).apply{hint="主播或直播标题，留空看推荐";isSingleLine=true;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH})
+        val searchRow=row();searchRow.addView(keyword,LinearLayout.LayoutParams(0,-2,1f))
+        val search=ui.button("搜索",primary=true){discoverFetch?.invoke(true)}
+        searchRow.addView(search,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
+        discoveryPage.addView(searchRow);discoveryPage.addView(ui.gap(10))
         val platforms=Platform.entries.filter{it!=Platform.DIRECT}
-        val fields=column().apply{setPadding(dp(12),dp(6),dp(12),dp(4))}
-        val keyword=EditText(this).apply{hint="主播或直播标题；留空看推荐";isSingleLine=true}
-        fields.addView(keyword)
-        val pick=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("全部平台")+platforms.map{it.label})}
-        fields.addView(pick)
-        val toolbar=row();val results=column();val summary=label("选择平台或输入关键词",13f)
-        val scroll=ScrollView(this).apply{addView(results)}
-        val loading=mutableListOf<DiscoverRoom>()
-        val loadedRooms=HashSet<Room>()
+        val filterScroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
+        val filters=row()
+        filterScroll.addView(filters)
+        var platformIndex=0
+        val chips=ArrayList<Button>()
+        (listOf("全部平台")+platforms.map{it.label}).forEachIndexed{i,title->
+            val chip=ui.button(title,primary=i==0,compact=true){
+                platformIndex=i
+                chips.forEachIndexed{j,b->ui.styleButton(b,j==i)}
+                discoverFetch?.invoke(true)
+            }
+            chips.add(chip);filters.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
+        }
+        discoveryPage.addView(filterScroll);discoveryPage.addView(ui.gap(10))
+        val resultHeader=row()
+        val summary=ui.label("选择平台或搜索",12f,MobileUi.muted)
+        resultHeader.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
+        val more=ui.button("下一页",compact=true){discoverFetch?.invoke(false)}.apply{isEnabled=false}
+        resultHeader.addView(more);discoveryPage.addView(resultHeader);discoveryPage.addView(ui.gap(9))
+        val tiles=ArrayList<DiscoverTile>()
+        val seen=HashSet<Room>()
+        val adapter=DiscoverAdapter();discoveryAdapter=adapter
+        val grid=GridView(this).apply{numColumns=2;horizontalSpacing=dp(9);verticalSpacing=dp(9);stretchMode=GridView.STRETCH_COLUMN_WIDTH;isVerticalScrollBarEnabled=false;setSelector(android.R.color.transparent);this.adapter=adapter;clipToPadding=false;setPadding(0,0,0,dp(12))}
+        discoveryPage.addView(grid,LinearLayout.LayoutParams(-1,0,1f))
         var page=1
-        var active=0
-        var errors=0
         var query=""
         var selected=platforms
-        lateinit var search:Button
-        lateinit var more:Button
+        var remaining=0
+        var errors=0
+        var nativeResults=0
         fun fetch(reset:Boolean){
-            if(reset){page=1;loading.clear();loadedRooms.clear();results.removeAllViews();query=keyword.text.toString().trim();selected=if(pick.selectedItemPosition==0)platforms else listOf(platforms[pick.selectedItemPosition-1])}
-            else page++
-            discoveryTasks.forEach{it.cancel(true)};discoveryTasks.clear()
+            if(!reset&&(discoveryLoading||page>=20||tiles.size>=200))return
+            cancelDiscovery()
+            if(reset){
+                page=1;query=keyword.text.toString().trim().take(80);tiles.clear();seen.clear();adapter.submit(emptyList())
+                selected=if(platformIndex==0)platforms else listOf(platforms[platformIndex-1])
+                (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(keyword.windowToken,0)
+            }else page++
             val ticket=++discoveryGeneration;val targetPage=page;val word=query
-            active=selected.size;errors=0;search.isEnabled=false;more.isEnabled=false
-            summary.text="加载第 "+targetPage+" 页"
+            remaining=selected.size;errors=0;nativeResults=0;discoveryLoading=true;search.isEnabled=false;more.isEnabled=false
+            summary.text="正在加载第 "+targetPage+" 页…"
+            fun publish(){
+                adapter.submit(tiles)
+                summary.text=if(remaining>0)"已加载 "+seen.size+" 个 · 查询中…" else "已加载 "+seen.size+" 个直播间"+if(errors>0)" · "+errors+" 个接口暂不可用" else ""
+                if(remaining==0){discoveryLoading=false;discoveryLoaded=true;search.isEnabled=true;more.isEnabled=page<20&&tiles.size<200&&nativeResults>0}
+            }
             selected.forEach{p->
                 if(p==Platform.XIAOHONGSHU){
-                    if(reset)results.addView(button("小红书 · 打开官方直播广场"){openOfficial(p,word)})
-                    active--
-                    if(active==0){summary.text="小红书直播发现使用官方直播广场";search.isEnabled=true;more.isEnabled=false}
+                    if(reset)tiles.add(DiscoverTile(p,null,"小红书直播广场","官方网页 · 选择直播间",word))
+                    remaining--;publish()
                     return@forEach
                 }
                 discoveryTasks.add(NetworkScope.submit(discoveryExecutor){
                     if(Thread.currentThread().isInterrupted)return@submit
-                    val response=runCatching{Discovery.load(p,word,targetPage)}
+                    val result=runCatching{Discovery.load(p,word,targetPage)}
                     runOnUiThread{
-                        if(ticket!=discoveryGeneration||discoveryDialog?.isShowing!=true||isDestroyed)return@runOnUiThread
-                        response.onSuccess{rooms->
-                            rooms.filter{new->loadedRooms.add(new.room)}.forEach{room->
-                                if(loading.size>=200)return@forEach
-                                loading.add(room)
-                                val line=row()
-                                add(line,button(room.room.platform.label+" · "+room.anchor.ifBlank{room.room.id}+"\n"+room.title){discoveryDialog?.dismiss();open(room.room)})
-                                line.addView(button("收藏"){favoriteRoom(room.room)})
-                                results.addView(line)
+                        if(ticket!=discoveryGeneration||selectedTab!=1||isDestroyed)return@runOnUiThread
+                        result.onSuccess{rooms->
+                            nativeResults+=rooms.size
+                            for(room in rooms){
+                                if(tiles.size>=200)break
+                                if(seen.add(room.room))tiles.add(DiscoverTile(p,room,room.title.ifBlank{"直播间 "+room.room.id},room.anchor.ifBlank{room.room.id}))
                             }
                         }.onFailure{
                             errors++
-                            results.addView(button(p.label+" · 接口暂不可用，打开官方网页"){openOfficial(p,word)})
+                            if(tiles.none{it.platform==p&&it.room==null})tiles.add(DiscoverTile(p,null,p.label+" · 官方直播","原生接口暂不可用",word))
                         }
-                        active--
-                        summary.text="已加载 "+loading.size+" 个房间"+if(active>0)" · 查询中" else " · "+errors+" 个平台请求失败"
-                        if(active==0){search.isEnabled=true;more.isEnabled=page<20&&loading.size<200}
+                        remaining--;publish()
                     }
                 })
             }
         }
-        search=button("搜索 / 推荐"){fetch(true)}
-        more=button("下一页"){fetch(false)}.apply{isEnabled=false}
-        add(toolbar,search);add(toolbar,more);add(toolbar,button("网页"){val index=pick.selectedItemPosition; if(index>0)openOfficial(platforms[index-1],keyword.text.toString()) else officialMenu()})
-        fields.addView(toolbar);fields.addView(summary)
-        fields.addView(scroll,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(350)))
-        val dialog=AlertDialog.Builder(this).setTitle("直播发现").setView(fields).setNegativeButton("关闭",null).create()
-        discoveryDialog=dialog
-        dialog.setOnDismissListener{++discoveryGeneration;discoveryTasks.forEach{it.cancel(true)};discoveryTasks.clear();discoveryDialog=null}
-        dialog.show()
-        fetch(true)
+        discoverFetch={reset->fetch(reset)}
+        discoverCancel={
+            search.isEnabled=true;more.isEnabled=page<20&&seen.isNotEmpty()&&tiles.size<200
+            summary.text=if(tiles.isEmpty())"查询已暂停，点击搜索重新加载" else "已加载 "+seen.size+" 个房间"
+            discoveryLoaded=tiles.isNotEmpty()
+        }
+        keyword.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){fetch(true);true}else false}
     }
     private fun audioMenu(){
         AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
@@ -667,13 +947,14 @@ class MainActivity:Activity(){
     private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room,automatic:Boolean=false){
         if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){openOfficial(r.platform,"");return}
+        selectTab(0)
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         task?.cancel(true);val ticket=++generation
         release()
         if(!automatic)refreshAttempts=0
         if(current!=r){voiceOnly=false;voiceSuppressed=false;lastPlaybackError=""}
         lineAttempts=0
-        current=r;result=null;index=0
+        current=r;result=null;index=0;resolving=true;refreshMini()
         voiceToggle.visibility=if(r.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
         if(chatEnabled)startChat(r)
         platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
@@ -685,7 +966,7 @@ class MainActivity:Activity(){
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
                 found.onSuccess{
-                    result=it;lines.isEnabled=it.streams.size>1
+                    resolving=false;result=it;lines.isEnabled=it.streams.size>1
                     if(r.platform==Platform.XIAOHONGSHU){
                         roomStates[r]=LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},!it.replay,it.hostId,it.replay)
                         learnXhsHost(r,it.hostId,!it.replay)
@@ -693,7 +974,7 @@ class MainActivity:Activity(){
                     }
                     play(0)
                 }
-                    .onFailure{status.text=it.message?:"解析失败"}
+                    .onFailure{resolving=false;refreshMini();status.text=it.message?:"解析失败"}
             }
         }
     }
@@ -703,24 +984,24 @@ class MainActivity:Activity(){
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
         val p=PlaybackSources.builder(this,factory,stream).build()
         p.setAudioAttributes(AudioAttributes.DEFAULT,true);p.setHandleAudioBecomingNoisy(true);p.volume=playerVolume
-        player=p;video.player=p;applyVoice(p)
+        player=p;video.player=p;applyVoice(p);refreshMini()
         val item=MediaItem.Builder().setUri(stream.url).apply{if(stream.hls)setMimeType(MimeTypes.APPLICATION_M3U8)}.build()
-        status.text=r.title+" · "+stream.label+" · 连接中"
+        status.text=stream.label+" · 连接中"
         p.addListener(object:Player.Listener{
             override fun onRenderedFirstFrame(){if(player===p)startVoiceProbe(p)}
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
-                if(player===p){voicePause.text=if(playWhenReady)"暂停" else "继续";updateScreenAwake(p)}
+                if(player===p){voicePause.text=if(playWhenReady)"暂停" else "继续";updateScreenAwake(p);refreshMini()}
             }
             override fun onIsPlayingChanged(isPlaying:Boolean){
                 if(player!==p)return
-                chatHandler.removeCallbacks(watchTick);recordWatch()
+                refreshMini();chatHandler.removeCallbacks(watchTick);recordWatch()
                 if(isPlaying){watchingSince=SystemClock.elapsedRealtime();chatHandler.postDelayed(watchTick,30_000);if(p.videoFormat!=null)startVoiceProbe(p)}
             }
             override fun onPlaybackStateChanged(state:Int){
                 if(player!==p)return
                 updateScreenAwake(p)
                 stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
-                if(state==Player.STATE_READY)status.text=r.title+" · "+stream.label+" · 播放就绪"
+                if(state==Player.STATE_READY)status.text=stream.label+" · 播放就绪"
                 if(state==Player.STATE_BUFFERING&&p.playWhenReady){
                     val timeout=Runnable{if(player===p&&p.playbackState==Player.STATE_BUFFERING&&p.playWhenReady)failover(p,"连接或缓冲超时")}
                     stallTimeout=timeout;chatHandler.postDelayed(timeout,25_000)
@@ -756,7 +1037,7 @@ class MainActivity:Activity(){
         status.text="播放异常："+reason+"，尝试恢复"
         retryTimeout=action;chatHandler.postDelayed(action,1500)
     }
-    private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
+    private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=selectedTab==0&&!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
     private fun recordWatch(){
         if(watchingSince==0L)return
         val elapsed=SystemClock.elapsedRealtime()-watchingSince
@@ -824,31 +1105,41 @@ class MainActivity:Activity(){
     }
     private fun favoriteItems()=favorites.map{favoriteDetails[it]?:Favorite(it)}
     private fun save(){getPreferences(MODE_PRIVATE).edit().putString("favorites",FavoriteStore.encode(favoriteItems())).apply();LiveReminders.sync(this)}
-    private data class FavoriteRow(val room:Room?,val title:String)
-    private data class FavoriteHolder(val play:Button,val manage:Button)
+    private data class FavoriteRow(val room:Room?,val title:String,val subtitle:String="",val state:String="",val color:Int=MobileUi.muted)
+    private data class FavoriteHolder(val mark:TextView,val title:TextView,val subtitle:TextView,val state:TextView,val manage:Button)
     private inner class FavoriteAdapter:BaseAdapter(){
         private var entries:List<FavoriteRow> = emptyList()
-        fun submit(next:List<FavoriteRow>){
-            if(entries==next)return
-            entries=next;notifyDataSetChanged()
-        }
+        fun submit(next:List<FavoriteRow>){if(entries==next)return;entries=next;notifyDataSetChanged()}
         override fun getCount()=entries.size
         override fun getItem(position:Int)=entries[position]
         override fun getItemId(position:Int)=position.toLong()
-        override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View{
+        override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
             val view=convertView as? LinearLayout?:row().apply{
-                val play=button(""){}
+                background=ui.ripple(MobileUi.surface,16,MobileUi.line);minimumHeight=dp(88);setPadding(dp(12),dp(12),dp(10),dp(12))
+                val mark=ui.label("",12f,MobileUi.accent,true).apply{gravity=Gravity.CENTER}
+                addView(mark,LinearLayout.LayoutParams(dp(48),dp(48)))
+                val text=column().apply{setPadding(dp(12),0,dp(8),0)}
+                val title=ui.label("",15f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+                val subtitle=ui.label("",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+                val state=ui.label("",11f,MobileUi.muted,true)
+                text.addView(title);text.addView(ui.gap(5));text.addView(subtitle);text.addView(ui.gap(5));text.addView(state)
+                addView(text,LinearLayout.LayoutParams(0,-2,1f))
                 val manage=button("管理"){}
-                add(this,play);addView(manage)
-                tag=FavoriteHolder(play,manage)
+                addView(manage,LinearLayout.LayoutParams(-2,-2))
+                tag=FavoriteHolder(mark,title,subtitle,state,manage)
             }
-            val holder=view.tag as FavoriteHolder
-            val item=getItem(position)
-            holder.play.text=item.title
-            holder.play.isEnabled=item.room!=null
-            holder.play.setOnClickListener{item.room?.let{open(it)}}
-            holder.manage.visibility=if(item.room==null)View.GONE else View.VISIBLE
-            holder.manage.setOnClickListener{item.room?.let{editFavorite(it)}}
+            val h=view.tag as FavoriteHolder
+            val item=getItem(position);val room=item.room
+            h.mark.text=room?.platform?.label?:"☆"
+            h.mark.setTextColor(room?.let{MobileUi.platformColor(it.platform)}?:MobileUi.accent)
+            h.mark.background=ui.shape(MobileUi.raised,13)
+            h.title.text=item.title;h.subtitle.text=item.subtitle;h.state.text=item.state;h.state.setTextColor(item.color)
+            h.subtitle.visibility=if(item.subtitle.isBlank())View.GONE else View.VISIBLE
+            h.state.visibility=if(item.state.isBlank())View.GONE else View.VISIBLE
+            h.manage.visibility=if(room==null)View.GONE else View.VISIBLE
+            h.manage.setOnClickListener{room?.let{editFavorite(it)}}
+            view.setOnClickListener{if(room!=null)open(room)else if(favorites.isEmpty())selectTab(1)}
+            view.isClickable=true
             return view
         }
     }
@@ -863,12 +1154,14 @@ class MainActivity:Activity(){
         }.sortedWith(compareBy<Room>{if(favoriteDetails[it]?.pinned==true)0 else 1}.thenBy{when(roomStates[it]?.live){true->0;false->2;null->1}})
         val rows=filtered.map{r->
             val f=favoriteDetails[r]?:Favorite(r);val state=roomStates[r]
-            val suffix=if(state?.replay==true)"回放" else when(state?.live){true->"直播中";false->"未开播";null->"待确认"}
-            val title=f.alias.takeIf{it.isNotBlank()}?:state?.title?.takeIf{it.isNotBlank()}?.take(24)?:r.id
-            val group=f.group.takeIf{it.isNotBlank()}?.let{" · "+it}?:""
-            FavoriteRow(r,(if(f.pinned)"★ " else "")+r.platform.label+" · "+title+" · "+suffix+group)
+            val suffix=if(state?.replay==true)"回放" else when(state?.live){true->"●  直播中";false->"未开播";null->"状态待刷新"}
+            val title=f.alias.takeIf{it.isNotBlank()}?:state?.title?.takeIf{it.isNotBlank()}?:r.id
+            val group=f.group.takeIf{it.isNotBlank()}?.let{"  ·  "+it}?:""
+            FavoriteRow(r,(if(f.pinned)"★ " else "")+title,r.platform.label+"  ·  "+r.id.take(24)+group,suffix+(if(f.notifyOnLive)"  ·  已设提醒" else ""),if(state?.live==true)MobileUi.online else MobileUi.muted)
         }
-        favoriteAdapter.submit(rows.ifEmpty{listOf(FavoriteRow(null,if(favorites.isEmpty())"暂无收藏" else "没有符合筛选条件的收藏"))})
+        favoriteCount.text=favorites.size.toString()+" 个收藏  ·  "+favorites.count{roomStates[it]?.live==true}+" 个已确认开播"
+        groupButton.text=groupFilter.ifBlank{"全部分组"}.take(12)
+        favoriteAdapter.submit(rows.ifEmpty{listOf(FavoriteRow(null,if(favorites.isEmpty())"还没有收藏主播" else "没有符合条件的收藏",if(favorites.isEmpty())"点击前往发现，收藏你喜欢的直播间" else "试试更改搜索词、分组或开播筛选"))})
     }
     private fun chooseGroup(){
         val groups=favoriteItems().map{it.group}.filter{it.isNotBlank()}.distinct().sorted()
@@ -899,7 +1192,7 @@ class MainActivity:Activity(){
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==203){if(packageManager.canRequestPackageInstalls())installPending();return}
-        if(requestCode==204){if(SessionCookies.enabled)LiveResolver.clearSessionCookies();if(resultCode==RESULT_OK&&data!=null){runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{discoveryDialog?.dismiss();open(it)}};return}
+        if(requestCode==204){if(SessionCookies.enabled)LiveResolver.clearSessionCookies();if(resultCode==RESULT_OK&&data!=null){runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{open(it)}};return}
         if(resultCode!=RESULT_OK||requestCode !in setOf(EXPORT_CODE,IMPORT_CODE))return
         val uri=data?.data?:return
         if(requestCode==EXPORT_CODE){
@@ -936,10 +1229,9 @@ class MainActivity:Activity(){
         AlertDialog.Builder(this).setTitle("累计观看时长").setMessage("总计："+duration(history.total())+"\n\n"+entries.ifBlank{"暂无记录"}).setPositiveButton("关闭",null).show()
     }
     private fun rotate(){
-        wide=!wide;requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        top.visibility=if(wide)View.GONE else View.VISIBLE;lower.visibility=top.visibility
-        chatBox.visibility=if(wide||!chatEnabled)View.GONE else View.VISIBLE
-        playerFrame.layoutParams=if(wide)LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f)else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(220))
+        selectTab(0);wide=!wide
+        requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        applyPageLayout()
     }
     private fun release(){
         chatHandler.removeCallbacks(watchTick);recordWatch();video.keepScreenOn=false
@@ -948,7 +1240,8 @@ class MainActivity:Activity(){
         retryTimeout?.let{chatHandler.removeCallbacks(it)};retryTimeout=null
         val old=player;player=null;video.player=null;old?.release()
         if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
+        resolving=false;refreshMini()
     }
-    override fun onStop(){super.onStop();if(isInPictureInPictureMode){stopChat();chatToggle.text="弹幕";return};stopChat();chatToggle.text="弹幕";++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;refreshButton.text="刷新开播";++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){chatHandler.removeCallbacks(filterRefresh);++discoveryGeneration;discoveryDialog?.dismiss();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onStop(){super.onStop();cancelDiscovery();if(isInPictureInPictureMode){stopChat();chatToggle.text="弹幕";return};stopChat();chatToggle.text="弹幕";++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;refreshButton.text="刷新开播";++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
+    override fun onDestroy(){chatHandler.removeCallbacks(filterRefresh);cancelDiscovery();covers.close();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
 }
