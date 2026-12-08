@@ -17,6 +17,8 @@ class ChatSession(private val context:android.content.Context,private val room:R
     @Volatile private var socket:WebSocket?=null
     private var heartbeat:ScheduledFuture<*>?=null
     private var retry=0
+    private var connectedAt=0L
+    private val socketClient=LiveResolver.client.newBuilder().pingInterval(20,TimeUnit.SECONDS).build()
     fun start(){scheduler.execute{connect()}}
     private fun connect(){
         if(!running.get())return
@@ -25,18 +27,18 @@ class ChatSession(private val context:android.content.Context,private val room:R
             val e=endpoint()
             if(!running.get())return
             val request=Request.Builder().url(e.url).apply{e.headers.forEach{(k,v)->header(k,v)}}.build()
-            val ws=LiveResolver.client.newWebSocket(request,object:WebSocketListener(){
+            val ws=socketClient.newWebSocket(request,object:WebSocketListener(){
                 override fun onOpen(webSocket:WebSocket,response:Response){
                     if(!running.get()){webSocket.cancel();return}
-                    scheduler.execute{
+                    runCatching{scheduler.execute{
                         if(!running.get()){webSocket.cancel();return@execute}
-                        socket=webSocket
+                        socket=webSocket;connectedAt=android.os.SystemClock.elapsedRealtime()
                         e.auth.forEach{webSocket.send(it.toByteString())}
                         webSocket.send(e.beat.toByteString())
                         onStatus("弹幕已连接")
                         heartbeat?.cancel(false)
                         heartbeat=scheduler.scheduleAtFixedRate({if(running.get()&&socket===webSocket)webSocket.send(e.beat.toByteString())},e.seconds,e.seconds,TimeUnit.SECONDS)
-                    }
+                    }}.onFailure{webSocket.cancel()}
                 }
                 override fun onMessage(webSocket:WebSocket,bytes:ByteString){
                     if(!running.get()||socket!==webSocket||bytes.size>2*1024*1024)return
@@ -50,6 +52,7 @@ class ChatSession(private val context:android.content.Context,private val room:R
                     decoded.take(200).forEach{if(running.get())onMessage(it)}
                 }
                 override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){reconnect(webSocket)}
+                override fun onClosing(webSocket:WebSocket,code:Int,reason:String){webSocket.close(1000,null)}
                 override fun onClosed(webSocket:WebSocket,code:Int,reason:String){reconnect(webSocket)}
             })
             socket=ws
@@ -58,7 +61,7 @@ class ChatSession(private val context:android.content.Context,private val room:R
     }
     private fun reconnect(ws:WebSocket){
         if(!running.get())return
-        runCatching{scheduler.execute{if(socket===ws){socket=null;heartbeat?.cancel(false);scheduleRetry()}}}
+        runCatching{scheduler.execute{if(socket===ws){if(connectedAt>0L&&android.os.SystemClock.elapsedRealtime()-connectedAt>=60000)retry=0;connectedAt=0L;socket=null;heartbeat?.cancel(false);scheduleRetry()}}}
     }
     private fun scheduleRetry(){
         if(!running.get())return
@@ -91,7 +94,8 @@ class ChatSession(private val context:android.content.Context,private val room:R
                 require(name.matches(Regex("[A-Za-z0-9.-]+"))&&(name.endsWith(".bilibili.com")||name.endsWith(".bilivideo.com")))
                 val port=host?.optInt("wss_port",443)?:443
                 require(port in 1..65535)
-                val auth=JSONObject().put("uid",0).put("roomid",rid).put("protover",2).put("buvid",buvid).put("platform","web").put("type",2).put("key",token)
+                val identity=SessionCookies.biliIdentity()
+                val auth=JSONObject().put("uid",identity.first).put("roomid",rid).put("protover",3).put("buvid",identity.second.ifBlank{buvid}).put("platform","web").put("type",2).put("key",token)
                 Endpoint("wss://"+name+":"+port+"/sub",mapOf("User-Agent" to ua,"Origin" to "https://live.bilibili.com"),listOf(ChatCodec.biliPacket(7,auth.toString().toByteArray(Charsets.UTF_8))),ChatCodec.biliPacket(2),30)
             }
             Platform.HUYA->{

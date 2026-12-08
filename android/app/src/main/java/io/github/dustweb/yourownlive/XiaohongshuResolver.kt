@@ -15,13 +15,14 @@ object XiaohongshuResolver {
     private const val REFERER="https://www.xiaohongshu.com/"
     private val sid="session."+System.currentTimeMillis()+Random.nextInt(100000000,999999999)
     private val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(7,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).build()
+        .connectTimeout(7,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).addNetworkInterceptor{chain->SessionCookies.intercept(chain)}.build()
     private val rank=mapOf("ORIGIN" to 500,"OD" to 500,"UHD" to 450,"HD" to 400,"SD" to 250,"LD" to 150)
     private val labels=mapOf("ORIGIN" to "原画","OD" to "原画","UHD" to "蓝光","HD" to "原画","SD" to "高清","LD" to "标清")
     @Volatile private var limitedUntil=0L
     private data class Cached(val meta:Meta,val until:Long)
     private val recent=LinkedHashMap<String,Cached>()
     private val cacheLock=Any()
+    fun clearCache(){synchronized(cacheLock){recent.clear()}}
     private fun cacheKey(room:Room)=room.id
     private fun cached(room:Room):Meta?=synchronized(cacheLock){
         recent[cacheKey(room)]?.takeIf{it.until>System.currentTimeMillis()}?.meta

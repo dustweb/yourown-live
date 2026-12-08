@@ -36,6 +36,14 @@ object ChatCodec {
     }
     fun biliPacket(op:Int,body:ByteArray=ByteArray(0)):ByteArray=ByteBuffer.allocate(16+body.size)
         .putInt(16+body.size).putShort(16.toShort()).putShort(1.toShort()).putInt(op).putInt(1).put(body).array()
+    private fun brotli(bytes:ByteArray):ByteArray{
+        val out=ByteArrayOutputStream()
+        org.brotli.dec.BrotliInputStream(ByteArrayInputStream(bytes)).use{input->
+            val buffer=ByteArray(4096)
+            while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=LIMIT);out.write(buffer,0,n)}
+        }
+        return out.toByteArray()
+    }
     internal fun inflate(bytes:ByteArray):ByteArray {
         val out=ByteArrayOutputStream()
         InflaterInputStream(ByteArrayInputStream(bytes)).use{stream->
@@ -57,6 +65,7 @@ object ChatCodec {
                 val body=data.copyOfRange(start+header,start+size);b.position(start+size)
                 if(op!=5)continue
                 if(version==2){runCatching{read(inflate(body),depth+1)};continue}
+                if(version==3){runCatching{read(brotli(body),depth+1)};continue}
                 if(version!=0&&version!=1)continue
                 runCatching{
                     val json=JSONObject(body.toString(Charsets.UTF_8));val cmd=json.optString("cmd")

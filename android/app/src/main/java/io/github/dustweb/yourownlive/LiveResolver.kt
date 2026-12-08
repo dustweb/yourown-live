@@ -24,12 +24,14 @@ object LiveResolver {
     private val jar=mutableMapOf<String,Cookie>()
     val client=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(12,TimeUnit.SECONDS)
         .cookieJar(object:CookieJar{
-            @Synchronized override fun saveFromResponse(url:HttpUrl,cookies:List<Cookie>){
+            override fun saveFromResponse(url:HttpUrl,cookies:List<Cookie>)=synchronized(jar){
                 cookies.forEach{jar[it.domain+"|"+it.path+"|"+it.name]=it}
                 jar.entries.removeAll{it.value.expiresAt<=System.currentTimeMillis()}
+                Unit
             }
-            @Synchronized override fun loadForRequest(url:HttpUrl)=jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}
+            override fun loadForRequest(url:HttpUrl)=synchronized(jar){jar.values.filter{it.expiresAt>System.currentTimeMillis()&&it.matches(url)}}
         }).addNetworkInterceptor{chain->SessionCookies.intercept(chain)}.build()
+    fun clearSessionCookies(){synchronized(jar){jar.clear()};XiaohongshuResolver.clearCache()}
     private fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
@@ -43,12 +45,12 @@ object LiveResolver {
     private fun items(a:JSONArray?)=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
     private fun https(s:String)=s.replaceFirst(Regex("^http:",RegexOption.IGNORE_CASE),"https:")
     private fun valid(s:String)=s.toHttpUrlOrNull()?.isHttps==true
-    fun resolve(r:Room):Resolved=when(r.platform){
-        Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true),enhancedFlv=hevcFlvEnabled()&&r.id.toHttpUrl().encodedPath.endsWith(".flv",true))))
-        Platform.BILIBILI->bili(r)
+    fun resolve(r:Room,forceAvc:Boolean=false):Resolved=when(r.platform){
+        Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true),enhancedFlv=!forceAvc&&hevcFlvEnabled()&&r.id.toHttpUrl().encodedPath.endsWith(".flv",true))))
+        Platform.BILIBILI->bili(r,forceAvc)
         Platform.HUYA->huya(r)
         Platform.DOUYU->douyu(r)
-        Platform.DOUYIN->douyin(r)
+        Platform.DOUYIN->douyin(r,forceAvc)
         Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r)
     }
     private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
@@ -59,14 +61,14 @@ object LiveResolver {
     private fun hasHevcDecoder():Boolean=runCatching{
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any{!it.isEncoder&&it.isHardwareAccelerated&&it.supportedTypes.any{type->type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC,true)}}
     }.getOrDefault(false)
-    private fun bili(r:Room):Resolved{
+    private fun bili(r:Room,forceAvc:Boolean):Resolved{
         val ref=r.page()
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
         val envelope=json("https://api.live.bilibili.com/room/v1/Room/get_info?room_id="+enc(r.id),ref)
         val data=envelope.optJSONObject("data")?:error("B站房间查询失败："+envelope.optString("message"))
         if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
         val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
-        val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to (if(hevcHls()||hevcFlvEnabled())"0,1" else "0"),"dolby" to "5","panorama" to "1","ptype" to "8")
+        val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to (if(!forceAvc&&(hevcHls()||hevcFlvEnabled()))"0,1" else "0"),"dolby" to "5","panorama" to "1","ptype" to "8")
         val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
         val key=listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
         var selected:JSONObject?=null
@@ -85,7 +87,7 @@ object LiveResolver {
             val format=fmt.optString("format_name")
             for(c in items(fmt.optJSONArray("codec"))){
                 val codec=c.optString("codec_name")
-                if((codec!="avc"&&!(codec=="hevc"&&((format!="flv"&&hevcHls())||(format=="flv"&&hevcFlvEnabled()))))||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0||Regex("pq|hlg|2020",RegexOption.IGNORE_CASE).containsMatchIn(c.optJSONObject("video_color_info")?.optString("colorspace").orEmpty()))continue
+                if((codec!="avc"&&!(codec=="hevc"&&!forceAvc&&((format!="flv"&&hevcHls())||(format=="flv"&&hevcFlvEnabled()))))||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0||Regex("pq|hlg|2020",RegexOption.IGNORE_CASE).containsMatchIn(c.optJSONObject("video_color_info")?.optString("colorspace").orEmpty()))continue
                 val qn=c.optInt("current_qn")
                 for((i,line) in items(c.optJSONArray("url_info")).withIndex()){
                     val url=https(line.optString("host")+c.optString("base_url")+line.optString("extra"))
@@ -220,7 +222,7 @@ object LiveResolver {
         val room=root.optJSONObject("data")?.optJSONArray("data")?.optJSONObject(0)?:error("抖音未返回房间信息")
         return room
     }
-    private fun douyin(r:Room):Resolved{
+    private fun douyin(r:Room,forceAvc:Boolean):Resolved{
         val ref=r.page()
         val room=douyinRoom(r)
         check(room.optInt("status")==2){"主播未开播"}
@@ -242,7 +244,7 @@ object LiveResolver {
                 if(Regex("av1",RegexOption.IGNORE_CASE).containsMatchIn(codec))continue
                 val hevc=Regex("265|hevc|bytevc1",RegexOption.IGNORE_CASE).containsMatchIn(codec)
                 for(protocol in listOf("flv","hls")){
-                    if(hevc&&((protocol=="hls"&&!hevcHls())||(protocol=="flv"&&!hevcFlvEnabled())))continue
+                    if(hevc&&(forceAvc||(protocol=="hls"&&!hevcHls())||(protocol=="flv"&&!hevcFlvEnabled())))continue
                     val url=https(n.optString(protocol))
                     if(valid(url))out.add((levels[k]?:0) to Stream(url,(label[k]?:k)+" · "+side+" · "+protocol,protocol=="hls",headers,hevc&&protocol=="flv"))
                 }

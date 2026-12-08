@@ -421,7 +421,8 @@ class MainActivity:Activity(){
         startActivity(intent)
     }
     private fun loginMenu(){
-        val options=arrayOf("B站 官方网页登录","斗鱼 官方网页登录","虎牙 官方网页登录","抖音 官方网页登录","小红书 官方网页登录",if(SessionCookies.enabled)"关闭 B站/斗鱼取流登录态" else "启用 B站/斗鱼取流登录态（实验）","清除应用内全部网页登录数据")
+        val ps=listOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN,Platform.XIAOHONGSHU)
+        val options=(ps.map{it.label+" · "+if(SessionCookies.localLogin(it))"检测到本地登录凭据" else "网页登录"}+listOf(if(SessionCookies.enabled)"关闭五平台取流登录态" else "启用五平台第一方取流登录态（实验）","清除应用内全部网页登录数据")).toTypedArray()
         AlertDialog.Builder(this).setTitle("平台账号").setItems(options){_,i->
             when(i){
                 0->openOfficial(Platform.BILIBILI,"")
@@ -431,11 +432,12 @@ class MainActivity:Activity(){
                 4->openOfficial(Platform.XIAOHONGSHU,"")
                 5->{
                     SessionCookies.enabled=!SessionCookies.enabled
+                    LiveResolver.clearSessionCookies()
                     getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",SessionCookies.enabled).apply()
-                    status.text=if(SessionCookies.enabled)"已允许 B站/斗鱼第一方接口使用本应用网页登录态" else "原生取流恢复游客模式"
+                    status.text=if(SessionCookies.enabled)"已允许指定五平台第一方接口使用本应用网页登录态（实验）" else "原生取流恢复游客模式"
                 }
                 6->AlertDialog.Builder(this).setTitle("清除登录数据？").setMessage("会退出本应用内所有平台网页登录，不影响系统浏览器。").setPositiveButton("清除"){_,_->
-                    SessionCookies.enabled=false;getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",false).apply()
+                    SessionCookies.enabled=false;LiveResolver.clearSessionCookies();getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",false).apply()
                     android.webkit.CookieManager.getInstance().removeAllCookies{android.webkit.CookieManager.getInstance().flush();status.text="已清除网页 Cookie"}
                     android.webkit.WebStorage.getInstance().deleteAllData()
                 }.setNegativeButton("取消",null).show()
@@ -612,7 +614,7 @@ class MainActivity:Activity(){
         status.text="正在解析 "+r.platform.label
         (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
         task=executor.submit{
-            val found=runCatching{LiveResolver.resolve(r)}
+            val found=runCatching{LiveResolver.resolve(r,forceAvc=automatic&&refreshAttempts>0)}
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
                 found.onSuccess{
@@ -675,7 +677,7 @@ class MainActivity:Activity(){
             if(player!==p||ticket!=generation||isDestroyed)return@Runnable
             if(next<r.streams.size&&lineAttempts<5){
                 lineAttempts++;play(next)
-            }else if(room.platform!=Platform.DIRECT&&refreshAttempts<2){
+            }else if((room.platform!=Platform.DIRECT||r.streams.getOrNull(index)?.enhancedFlv==true)&&refreshAttempts<2){
                 refreshAttempts++;open(room,true)
             }else{
                 release();status.text="播放失败："+reason+"；请手动重连或打开官方网页"

@@ -4,33 +4,57 @@ import android.webkit.CookieManager
 import okhttp3.Interceptor
 import okhttp3.Response
 
-// Explicit opt-in. Only specific first-party API hosts and necessary cookie names.
-// No cookie export, app storage, credentials injection into CDNs, or Douyin account reuse.
+/**
+ * Official WebView owns the login session. Explicit opt-in to first-party
+ * native requests only. No cookie values in preferences, backups, logs or CDN
+ * requests, and no cross-domain forwarding.
+ */
 object SessionCookies {
     @Volatile var enabled=false
     private val bili=setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","buvid3","buvid4","b_nut","LIVE_BUVID","bili_ticket")
     private val douyu=setOf("acf_auth","dy_auth","acf_uid","dy_did","acf_did","acf_username","acf_ltkid")
-    private fun cookies(url:String,allow:Set<String>):Map<String,String>{
-        if(!enabled)return emptyMap()
+    private val huya=setOf("yyuid","udb_uid","username")
+    private val douyin=setOf("sessionid","sessionid_ss","sid_tt","uid_tt","ttwid","odin_tt")
+    private val xhs=setOf("web_session")
+    private fun read(url:String,allow:Set<String>):Map<String,String>{
         return runCatching{CookieManager.getInstance().getCookie(url).orEmpty().split(';').mapNotNull{
             val part=it.trim();val at=part.indexOf('=')
             if(at<=0)null else part.substring(0,at).takeIf{key->key in allow}?.let{key->key to part.substring(at+1)}
-        }.filter{(_,v)->v.isNotBlank()&&!v.contains('\r')&&!v.contains('\n')}.toMap()}.getOrDefault(emptyMap())
+        }.filter{(_,v)->v.isNotBlank()&&v.length<=8192&&!v.contains('\r')&&!v.contains('\n')}.toMap()}.getOrDefault(emptyMap())
+    }
+    fun localLogin(platform:Platform):Boolean=when(platform){
+        Platform.BILIBILI->read("https://api.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true||read("https://live.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true
+        Platform.HUYA->read("https://www.huya.com/",huya).keys.any{it in setOf("yyuid","udb_uid")}
+        Platform.DOUYU->read("https://www.douyu.com/",douyu).keys.any{it in setOf("acf_auth","dy_auth")}
+        Platform.DOUYIN->read("https://www.douyin.com/",douyin).keys.any{it in setOf("sessionid","sessionid_ss","sid_tt")}
+        Platform.XIAOHONGSHU->read("https://www.xiaohongshu.com/",xhs)["web_session"]?.let{it.length>=12&&!it.startsWith("0300")}==true
+        Platform.DIRECT->false
     }
     fun douyuDid():String?{
-        val c=cookies("https://www.douyu.com/",douyu)
+        if(!enabled)return null
+        val c=read("https://www.douyu.com/",douyu)
         return (c["dy_did"]?:c["acf_did"])?.takeIf{it.matches(Regex("[A-Za-z0-9]{1,64}"))}
+    }
+    fun biliIdentity():Pair<Long,String>{
+        if(!enabled)return 0L to ""
+        val c=read("https://api.live.bilibili.com/",bili)
+        val uid=if(!c["SESSDATA"].isNullOrBlank())c["DedeUserID"]?.toLongOrNull()?.takeIf{it>0}?:0L else 0L
+        return uid to c["buvid3"].orEmpty()
     }
     fun intercept(chain:Interceptor.Chain):Response{
         val req=chain.request();val host=req.url.host;val path=req.url.encodedPath
-        val extra=when{
-            !req.url.isHttps->emptyMap()
-            host in setOf("api.bilibili.com","api.live.bilibili.com")&&(path.startsWith("/x/")||path.startsWith("/xlive/")||path.startsWith("/room/"))->
-                cookies("https://"+host+"/",bili)
-            host=="www.douyu.com"&&listOf("/lapi/","/japi/","/betard/","/swf_api/").any{path.startsWith(it)}->
-                cookies("https://www.douyu.com/",douyu)
-            else->emptyMap()
+        if(!enabled||!req.url.isHttps||req.url.port!=443)return chain.proceed(req)
+        val allow=when{
+            host in setOf("api.bilibili.com","api.live.bilibili.com")&&(path.startsWith("/x/")||path.startsWith("/xlive/")||path.startsWith("/room/"))->bili
+            host=="www.douyu.com"&&listOf("/lapi/","/japi/","/betard/","/swf_api/").any{path.startsWith(it)}->douyu
+            host=="mp.huya.com"&&path=="/cache.php"->huya
+            host=="live.douyin.com"&&path.startsWith("/webcast/")->douyin
+            host=="www.douyin.com"&&path=="/aweme/v1/web/live/search/"->douyin
+            host=="www.xiaohongshu.com"&&(path.startsWith("/livestream/")||path.startsWith("/hina/livestream/"))->xhs
+            else->emptySet()
         }
+        if(allow.isEmpty())return chain.proceed(req)
+        val extra=read(req.url.toString(),allow)
         if(extra.isEmpty())return chain.proceed(req)
         val merged=LinkedHashMap<String,String>()
         req.header("Cookie").orEmpty().split(';').forEach{
