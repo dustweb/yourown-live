@@ -1,7 +1,7 @@
 name: Android CI and Release
 on:
   push:
-    branches: [main, android-dev, android-next]
+    branches: [main, android-dev, android-next, android-final]
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'

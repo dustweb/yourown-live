@@ -177,6 +177,7 @@ class MainActivity:Activity(){
         playerFrame.addView(video,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
+        LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
         danmakuOptions=loadDanmakuOptions()
         danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
         playerFrame.addView(danmakuView,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT))
@@ -357,9 +358,19 @@ class MainActivity:Activity(){
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
     private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice()}
+        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 高清兼容（实验）","后台听直播 / 停止后台音频","双屏观看","网页登录与取流登录态","主播开播提醒","语音模式 / 恢复画面")){_,i->
+            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->codecMenu();4->audioMenu();5->openDual();6->loginMenu();7->reminderMenu();8->toggleVoice()}
         }.show()
+    }
+    private fun codecMenu(){
+        val chosen=booleanArrayOf(LiveResolver.preferHevcHls,LiveResolver.preferHevcFlv)
+        AlertDialog.Builder(this).setTitle("H.265 高清（实验）")
+            .setMultiChoiceItems(arrayOf("H.265 HLS（硬件解码）","H.265 FLV（扩展解封装）"),chosen){_,i,checked->chosen[i]=checked}
+            .setPositiveButton("保存"){_,_->
+                LiveResolver.preferHevcHls=chosen[0];LiveResolver.preferHevcFlv=chosen[1]
+                getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",chosen[0]).putBoolean("hevcFlv",chosen[1]).apply()
+                status.text="下次解析生效；无可用硬件时保持 H.264"
+            }.setNegativeButton("取消",null).show()
     }
     private fun reminderMenu(){
         val on=LiveReminders.enabled(this)
@@ -621,7 +632,7 @@ class MainActivity:Activity(){
         val r=result?:return;val stream=r.streams.getOrNull(i)?:return
         release();index=i
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
-        val p=ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
+        val p=ExoPlayer.Builder(this).setMediaSourceFactory(PlaybackSources.factory(factory,stream)).build()
         p.setAudioAttributes(AudioAttributes.DEFAULT,true);p.setHandleAudioBecomingNoisy(true);p.volume=playerVolume
         player=p;video.player=p;applyVoice(p)
         val item=MediaItem.Builder().setUri(stream.url).apply{if(stream.hls)setMimeType(MimeTypes.APPLICATION_M3U8)}.build()

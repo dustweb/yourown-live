@@ -88,7 +88,7 @@ class AudioService:Service(){
         val line=result.streams.getOrNull(index)?:return
         release()
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(line.headers)
-        val p=ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build()
+        val p=ExoPlayer.Builder(this).setMediaSourceFactory(PlaybackSources.factory(factory,line)).build()
         player=p
         p.setAudioAttributes(AudioAttributes.DEFAULT,true)
         p.setHandleAudioBecomingNoisy(true)
