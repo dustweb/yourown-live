@@ -67,7 +67,7 @@ class LiveReminderJob:JobService(){
         if(!LiveReminders.enabled(this)||!LiveReminders.permitted(this))return false
         val ticket=generation.incrementAndGet()
         task?.cancel(true)
-        task=worker.submit{
+        task=NetworkScope.submit(worker){
             try{poll(ticket)}finally{
                 handler.post{if(generation.get()==ticket)jobFinished(params,false)}
             }

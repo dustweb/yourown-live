@@ -32,7 +32,7 @@ object DouyinChat {
     @Volatile private var cachedSdk:String?=null
     @Volatile private var sdkAt=0L
     private fun officialSdk():String?=runCatching{
-        val html=sdkClient.newCall(Request.Builder().url("https://live.douyin.com/").header("User-Agent",LiveResolver.UA).build()).execute().use{
+        val html=sdkClient.scopedCall(Request.Builder().url("https://live.douyin.com/").header("User-Agent",LiveResolver.UA).build()).execute().use{
             check(it.isSuccessful)
             val source=it.body?.source()?:error("Empty page")
             require(!source.request(2L*1024*1024+1))
@@ -45,7 +45,7 @@ object DouyinChat {
             if(url.isHttps&&url.port==443&&url.username.isEmpty()&&url.password.isEmpty()&&(host.endsWith(".bytetos.com")||host.endsWith(".douyin.com")||host.endsWith(".byteimg.com"))&&url.encodedPath.endsWith(".js")&&url.encodedPath.contains("webmssdk"))url.toString()else null
         }.firstOrNull()
     }.getOrNull()
-    private fun downloadSdk(url:String):String=sdkClient.newCall(Request.Builder().url(url).header("User-Agent",LiveResolver.UA).build()).execute().use{
+    private fun downloadSdk(url:String):String=sdkClient.scopedCall(Request.Builder().url(url).header("User-Agent",LiveResolver.UA).build()).execute().use{
         check(it.isSuccessful){"官方弹幕 SDK HTTP "+it.code}
         val source=it.body?.source()?:error("弹幕 SDK 无内容")
         require(!source.request(4L*1024*1024+1)){"弹幕 SDK 过大"}

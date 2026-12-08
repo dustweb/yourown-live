@@ -75,7 +75,7 @@ class AudioService:Service(){
     private fun resolve(r:Room){
         ++generation;val ticket=generation
         task?.cancel(true);release();resolved=null
-        task=worker.submit{
+        task=NetworkScope.submit(worker){
             val result=runCatching{LiveResolver.resolve(r)}
             handler.post{
                 if(ticket!=generation||!active)return@post

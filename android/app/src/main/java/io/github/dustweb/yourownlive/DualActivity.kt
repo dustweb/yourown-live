@@ -62,7 +62,7 @@ class DualActivity:Activity(){
     private fun open(i:Int){
         val pane=panes[i];val value=pane.input.text.toString();val platform=Platform.entries[pane.select.selectedItemPosition.coerceAtLeast(0)]
         val ticket=++pane.generation;pane.task?.cancel(true);release(pane);pane.result=null;pane.status.text="正在解析"
-        pane.task=worker.submit{
+        pane.task=NetworkScope.submit(worker){
             val result=runCatching{LiveResolver.resolve(ShareLink.resolve(value,platform))}
             runOnUiThread{
                 if(isDestroyed||isFinishing||pane.generation!=ticket)return@runOnUiThread

@@ -36,7 +36,7 @@ object LiveResolver {
     internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
         val request=Request.Builder().url(url).header("Referer",ref).header("User-Agent",ua).build()
-        return client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().newCall(request).execute().use{
+        return client.newBuilder().callTimeout(18,TimeUnit.SECONDS).build().scopedCall(request).execute().use{
             check(it.isSuccessful){"平台返回 HTTP "+it.code}
             it.body?.string()?:error("响应为空")
         }
@@ -183,7 +183,7 @@ object LiveResolver {
         fun play(rate:String,cdn:String):JSONObject{
             val body=(signed+"&cdn="+enc(cdn)+"&rate="+enc(rate)+"&ver=Douyu_223061205&iar=0&ive=0&hevc=0&fa=0").toRequestBody("application/x-www-form-urlencoded".toMediaType())
             val req=Request.Builder().url("https://www.douyu.com/lapi/live/getH5Play/"+rid).header("User-Agent",UA).header("Referer",ref).post(body).build()
-            return client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().newCall(req).execute().use{response->
+            return client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().scopedCall(req).execute().use{response->
                 check(response.isSuccessful){"斗鱼 HTTP "+response.code};JSONObject(response.body?.string()?:error("斗鱼响应为空"))
             }
         }
@@ -214,7 +214,7 @@ object LiveResolver {
         // Anonymous session only. Do not reuse or import logged-in accounts.
         runCatching{
             val req=Request.Builder().url("https://live.douyin.com/").header("User-Agent",UA).head().build()
-            client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build().newCall(req).execute().close()
+            client.newBuilder().callTimeout(5,TimeUnit.SECONDS).build().scopedCall(req).execute().close()
         }
         val signature=DouyinSigner.sign(query,UA)
         val root=json("https://live.douyin.com/webcast/room/web/enter/?"+query+"&a_bogus="+enc(signature),ref)

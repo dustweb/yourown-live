@@ -23,7 +23,7 @@ object UpdateChecker {
     fun latest(current:String):Update?{
         val client=OkHttpClient.Builder().callTimeout(12,TimeUnit.SECONDS).build()
         val req=Request.Builder().url(API).header("Accept","application/vnd.github+json").build()
-        val array=client.newCall(req).execute().use{response->
+        val array=client.scopedCall(req).execute().use{response->
             check(response.isSuccessful){"检查更新 HTTP "+response.code}
             JSONArray(response.body?.string()?:error("更新响应为空"))
         }

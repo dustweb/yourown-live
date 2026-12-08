@@ -134,7 +134,7 @@ object XiaohongshuResolver {
         repeat(5){
             require(url.isHttps&&XhsLinks.isHost(url.host)&&url.port==443&&url.username.isEmpty()&&url.password.isEmpty()){"直播跳转不受支持"}
             val request=Request.Builder().url(url).header("User-Agent",APP_UA).header("Referer","https://app.xhs.cn/").header("xy-common-params","platform=iOS&sid="+sid).header("Accept","text/html,application/xhtml+xml").build()
-            client.newCall(request).execute().use{response->
+            client.scopedCall(request).execute().use{response->
                 if(response.code==429||response.code==461){limitedUntil=System.currentTimeMillis()+30_000;error("小红书接口限流，请稍后重试")}
                 if(response.code==404||response.code==410)return Meta("","","",false,false,emptyList(),null,"本场直播已结束")
                 if(response.code in 300..399){
@@ -150,7 +150,7 @@ object XiaohongshuResolver {
         error("直播间跳转次数过多")
     }
     private fun probe(stream:Stream):Boolean=runCatching{
-        client.newBuilder().callTimeout(4,TimeUnit.SECONDS).build().newCall(Request.Builder().url(stream.url).header("User-Agent",LiveResolver.UA).header("Referer",REFERER).build()).execute().use{
+        client.newBuilder().callTimeout(4,TimeUnit.SECONDS).build().scopedCall(Request.Builder().url(stream.url).header("User-Agent",LiveResolver.UA).header("Referer",REFERER).build()).execute().use{
             it.isSuccessful&&it.body?.source()?.let{s->s.request(3)&&s.readByteArray(3).contentEquals(byteArrayOf(70,76,86))}==true
         }
     }.getOrDefault(false)

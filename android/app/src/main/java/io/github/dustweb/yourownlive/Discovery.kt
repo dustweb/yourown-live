@@ -15,7 +15,7 @@ object Discovery {
     private fun get(url:String,params:Map<String,String>,referer:String):JSONObject{
         val target=url.toHttpUrl().newBuilder().apply{params.forEach{(k,v)->addQueryParameter(k,v)}}.build()
         val request=Request.Builder().url(target).header("User-Agent",LiveResolver.UA).header("Referer",referer).build()
-        return LiveResolver.client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().newCall(request).execute().use{
+        return LiveResolver.client.newBuilder().callTimeout(12,TimeUnit.SECONDS).build().scopedCall(request).execute().use{
             check(it.isSuccessful){"平台 HTTP "+it.code}
             val body=it.body?:error("平台无响应")
             val source=body.source()

@@ -50,6 +50,7 @@ class MainActivity:Activity(){
     private val updateExecutor=Executors.newSingleThreadExecutor()
     private var checkingUpdate=false
     private var downloadingUpdate=false
+    private var updateTask:Future<*>?=null
     private var pendingApk:File?=null
     private lateinit var playerFrame:FrameLayout
     private lateinit var danmakuView:DanmakuView
@@ -269,7 +270,7 @@ class MainActivity:Activity(){
             return
         }
         status.text="正在解析分享短链接"
-        shortTask=executor.submit{
+        shortTask=NetworkScope.submit(executor){
             val resolved=runCatching{ShareLink.resolve(value,selected)}
             runOnUiThread{
                 if(ticket!=inputRequest||isFinishing||isDestroyed)return@runOnUiThread
@@ -340,7 +341,7 @@ class MainActivity:Activity(){
         refreshing=true;refreshButton.isEnabled=false
         val ticket=++statusTicket
         val snapshot=favorites.toList()
-        refreshTask=statusExecutor.submit{
+        refreshTask=NetworkScope.submit(statusExecutor){
             val pending=ArrayList<Pair<Room,LiveResolver.RoomStatus>>()
             var done=0
             var last=SystemClock.elapsedRealtime()
@@ -565,7 +566,7 @@ class MainActivity:Activity(){
                     if(active==0){summary.text="小红书直播发现使用官方直播广场";search.isEnabled=true;more.isEnabled=false}
                     return@forEach
                 }
-                discoveryTasks.add(discoveryExecutor.submit{
+                discoveryTasks.add(NetworkScope.submit(discoveryExecutor){
                     if(Thread.currentThread().isInterrupted)return@submit
                     val response=runCatching{Discovery.load(p,word,targetPage)}
                     runOnUiThread{
@@ -617,7 +618,7 @@ class MainActivity:Activity(){
     private fun downloadUpdate(update:UpdateChecker.Update){
         if(downloadingUpdate)return
         downloadingUpdate=true;status.text="正在校验并下载更新"
-        updateExecutor.submit{
+        updateTask=NetworkScope.submit(updateExecutor){
             val found=runCatching{ApkUpdater.download(this,update){progress->runOnUiThread{if(!isDestroyed)status.text="下载更新 "+progress+"%"}}}
             runOnUiThread{
                 downloadingUpdate=false
@@ -647,7 +648,7 @@ class MainActivity:Activity(){
         checkingUpdate=true
         val version=packageManager.getPackageInfo(packageName,0).versionName?:"0.0.0"
         status.text="正在检查自己的 GitHub 仓库更新"
-        updateExecutor.submit{
+        updateTask=NetworkScope.submit(updateExecutor){
             val checked=runCatching{UpdateChecker.latest(version)}
             runOnUiThread{
                 checkingUpdate=false
@@ -679,7 +680,7 @@ class MainActivity:Activity(){
         status.text="正在解析 "+r.platform.label
         (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
         val compatibility=automatic&&refreshAttempts>0
-        task=executor.submit{
+        task=NetworkScope.submit(executor){
             val found=runCatching{LiveResolver.resolve(r,forceAvc=compatibility)}
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
@@ -949,5 +950,5 @@ class MainActivity:Activity(){
         if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
     }
     override fun onStop(){super.onStop();if(isInPictureInPictureMode){stopChat();chatToggle.text="弹幕";return};stopChat();chatToggle.text="弹幕";++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;refreshButton.text="刷新开播";++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){chatHandler.removeCallbacks(filterRefresh);++discoveryGeneration;discoveryDialog?.dismiss();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){chatHandler.removeCallbacks(filterRefresh);++discoveryGeneration;discoveryDialog?.dismiss();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
 }

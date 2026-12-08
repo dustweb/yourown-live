@@ -26,7 +26,7 @@ object ApkUpdater{
         require(version.matches(Regex("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}(?:-(?:alpha|beta|rc)[0-9]{1,6})?")))
         val name="YourOwn-Live-Android-"+version+".apk"
         val base="https://github.com/dustweb/yourown-live/releases/download/android-v"+version+"/"
-        val expected=client.newCall(Request.Builder().url(base+"SHA256SUMS.txt").build()).execute().use{
+        val expected=client.scopedCall(Request.Builder().url(base+"SHA256SUMS.txt").build()).execute().use{
             check(it.isSuccessful){"校验清单 HTTP "+it.code}
             val body=it.body?:error("无校验清单")
             val source=body.source();require(!source.request(4097)){"校验清单过大"};val bytes=source.readByteArray()
@@ -39,7 +39,7 @@ object ApkUpdater{
         val target=File(folder,name)
         try{
             val digest=MessageDigest.getInstance("SHA-256")
-            client.newCall(Request.Builder().url(base+name).build()).execute().use{
+            client.scopedCall(Request.Builder().url(base+name).build()).execute().use{
                 check(it.isSuccessful){"下载 HTTP "+it.code}
                 val body=it.body?:error("下载内容为空")
                 val length=body.contentLength()

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ChatSession(private val context:android.content.Context,private val room:Room,private val onStatus:(String)->Unit,private val onMessage:(ChatMessage)->Unit):AutoCloseable{
     private data class Endpoint(val url:String,val headers:Map<String,String>,val auth:List<ByteArray>,val beat:ByteArray,val seconds:Long)
     private val running=AtomicBoolean(true)
+    private val network=NetworkScope()
     private val scheduler=Executors.newSingleThreadScheduledExecutor()
     @Volatile private var socket:WebSocket?=null
     private var heartbeat:ScheduledFuture<*>?=null
@@ -24,7 +25,7 @@ class ChatSession(private val context:android.content.Context,private val room:R
         if(!running.get())return
         try{
             onStatus("连接弹幕中")
-            val e=endpoint()
+            val e=network.run{endpoint()}
             if(!running.get())return
             val request=Request.Builder().url(e.url).apply{e.headers.forEach{(k,v)->header(k,v)}}.build()
             val ws=socketClient.newWebSocket(request,object:WebSocketListener(){
@@ -111,7 +112,7 @@ class ChatSession(private val context:android.content.Context,private val room:R
     }
     override fun close(){
         if(!running.getAndSet(false))return
-        socket?.cancel();socket=null
+        network.cancel();socket?.cancel();socket=null
         heartbeat?.cancel(false)
         scheduler.shutdownNow()
     }

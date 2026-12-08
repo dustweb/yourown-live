@@ -19,7 +19,7 @@ object ShareLink {
             if(xhs&&XhsLinks.isHost(url.host)){
                 if(XhsLinks.id(URI(url.toString()))!=null)return RoomInput.parse(url.toString(),Platform.XIAOHONGSHU)
             }else if(!xhs&&(url.host=="live.bilibili.com"||url.host=="live.douyin.com"))return RoomInput.parse(url.toString(),selected)
-            val next=client.newCall(Request.Builder().url(url).header("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36").build()).execute().use { response ->
+            val next=client.scopedCall(Request.Builder().url(url).header("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36").build()).execute().use { response ->
                 check(response.code in 300..399){"短链接未跳转到直播间，请复制实际直播间链接"}
                 response.header("Location")?:error("短链接没有跳转地址")
             }
