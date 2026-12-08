@@ -91,7 +91,9 @@ class MainActivity:Activity(){
     private lateinit var idleDiscover:Button
     private var resolving=false
     private val navItems=ArrayList<Triple<LinearLayout,ImageView,TextView>>()
-    private var restoringPage=false
+    private val watchSpacing=ArrayList<View>()
+    private val infoSpacing=ArrayList<View>()
+    private lateinit var fullscreenButton:Button
     private val chatHandler=Handler(Looper.getMainLooper())
     private val chatInbox=ChatInbox()
     private val chatFlushToken=Any()
@@ -237,7 +239,7 @@ class MainActivity:Activity(){
         status.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
-                if(selectedTab!=0){notice.text=s;notice.visibility=if(s.isNullOrBlank())View.GONE else View.VISIBLE}
+                if(selectedTab!=0&&!wide&&!isInPictureInPictureMode){notice.text=s;notice.visibility=if(s.isNullOrBlank())View.GONE else View.VISIBLE}
                 refreshMini()
             }
             override fun afterTextChanged(s:Editable?){}
@@ -261,7 +263,7 @@ class MainActivity:Activity(){
         ui.addWeight(actions,ui.button("进入直播",primary=true){resolveInput{open(it)}},1.5f)
         add(actions,button("＋ 收藏"){resolveInput{favoriteRoom(it)}})
         add(actions,button("网页"){resolveInput{browserRoom(it)}})
-        top.addView(actions);watchPage.addView(top);watchPage.addView(ui.gap(10))
+        top.addView(actions);watchPage.addView(top);watchPage.addView(ui.gap(10).also{watchSpacing.add(it)})
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
         video=PlayerView(this).apply{useController=true;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
@@ -275,7 +277,7 @@ class MainActivity:Activity(){
         idleStage.addView(idleCaption);idleStage.addView(ui.gap(12))
         idleProgress=ProgressBar(this).apply{indeterminateTintList=ColorStateList.valueOf(MobileUi.accent);visibility=View.GONE}
         idleStage.addView(idleProgress,LinearLayout.LayoutParams(dp(28),dp(28)))
-        idleDiscover=ui.button("浏览直播广场",primary=true,compact=true){selectTab(1)}
+        idleDiscover=ui.button("浏览直播广场",primary=true,compact=true){val r=current;if(r!=null)open(r)else{if(wide)rotate();selectTab(1)}}
         idleStage.addView(idleDiscover)
         playerFrame.addView(idleStage,FrameLayout.LayoutParams(-1,-1))
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
@@ -300,22 +302,22 @@ class MainActivity:Activity(){
         playerTitle=ui.label("暂无播放",17f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
         playerMeta=ui.label("选择直播间开始观看",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
         status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
-        playerInfo.addView(playerTitle);playerInfo.addView(ui.gap(5));playerInfo.addView(playerMeta);playerInfo.addView(ui.gap(7));playerInfo.addView(status)
+        playerInfo.addView(playerTitle);playerInfo.addView(ui.gap(5).also{infoSpacing.add(it)});playerInfo.addView(playerMeta);playerInfo.addView(ui.gap(7).also{infoSpacing.add(it)});playerInfo.addView(status)
         voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
         voiceHint=button("疑似语音直播画面 · 切换语音模式"){toggleVoice()}.apply{visibility=View.GONE}
-        playerInfo.addView(voiceHint);playerInfo.addView(ui.gap(11))
+        playerInfo.addView(voiceHint);playerInfo.addView(ui.gap(11).also{infoSpacing.add(it)})
         controls=row()
         lines=button("画质 / 线路"){choose()}.apply{isEnabled=false}
         add(controls,lines);add(controls,button("重连"){current?.let{open(it)}?:resolveInput{open(it)}})
-        add(controls,button("全屏"){rotate()});playerInfo.addView(controls)
-        playerInfo.addView(ui.gap(7))
+        fullscreenButton=button("全屏"){rotate()};add(controls,fullscreenButton);playerInfo.addView(controls)
+        playerInfo.addView(ui.gap(7).also{infoSpacing.add(it)})
         extraControls=row()
         add(extraControls,button("画中画"){enterPip()})
         add(extraControls,button("分享"){shareRoom()})
         chatToggle=button("弹幕"){toggleChat()};add(extraControls,chatToggle)
         voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE};add(extraControls,voiceToggle)
         playerInfo.addView(extraControls)
-        watchPage.addView(playerInfo);watchPage.addView(ui.gap(10))
+        watchPage.addView(playerInfo);watchPage.addView(ui.gap(10).also{watchSpacing.add(it)})
         chatBox=ui.card(12).apply{visibility=View.GONE}
         chatBox.addView(ui.label("实时弹幕",16f,MobileUi.text,true));chatBox.addView(ui.gap(6))
         chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.label("",13f,MobileUi.muted).apply{maxLines=8}
@@ -386,7 +388,7 @@ class MainActivity:Activity(){
         settingsPage.addView(content,ScrollView.LayoutParams(-1,-2))
     }
     private fun refreshMini(){
-        if(!::miniBar.isInitialized)return
+        if(!::miniBar.isInitialized||!::miniAction.isInitialized)return
         val r=current;val p=player
         miniBar.visibility=if(selectedTab!=0&&!wide&&!isInPictureInPictureMode&&r!=null)View.VISIBLE else View.GONE
         miniTitle.text=if(r==null)"" else (result?.title?:r.platform.label+" · "+r.id)+"\n"+when{resolving->"正在连接";p?.isPlaying==true->"播放中 · 返回直播";p!=null->"已暂停 · 返回直播";else->"返回直播间"}
@@ -399,6 +401,7 @@ class MainActivity:Activity(){
         idleCaption.text=if(r==null)"虎牙 · 斗鱼 · B站 · 抖音 · 小红书" else r.platform.label+" · "+r.id.take(40)
         idleProgress.visibility=if(resolving)View.VISIBLE else View.GONE
         idleDiscover.visibility=if(resolving)View.GONE else View.VISIBLE
+        idleDiscover.text=if(r!=null)"重新连接" else "浏览直播广场"
     }
     private fun selectTab(index:Int){
         if(index !in 0..3)return
@@ -435,6 +438,10 @@ class MainActivity:Activity(){
         playerMeta.visibility=if(wide)View.GONE else View.VISIBLE
         status.visibility=if(wide)View.GONE else View.VISIBLE
         extraControls.visibility=if(wide)View.GONE else View.VISIBLE
+        fullscreenButton.text=if(wide)"退出全屏" else "全屏"
+        watchSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
+        infoSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
+        playerInfo.setPadding(dp(if(full)6 else 12),dp(if(full)4 else 12),dp(if(full)6 else 12),dp(if(full)4 else 12))
         chatBox.visibility=if(!full&&live&&chatEnabled)View.VISIBLE else View.GONE
         danmakuView.visibility=if(!pip&&live&&chatEnabled&&danmakuOptions.scrolling)View.VISIBLE else View.GONE
         watchPage.setPadding(if(full)0 else dp(14),if(full)0 else dp(2),if(full)0 else dp(14),if(full)0 else dp(12))
@@ -448,11 +455,11 @@ class MainActivity:Activity(){
             caption.setTextColor(if(active)MobileUi.accent else MobileUi.muted);tab.isSelected=active
         }
         refreshMini()
-        if(full)watchScroll.scrollTo(0,0)
+        if(full){watchScroll.post{watchScroll.scrollTo(0,0)}}
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
-        if(!isInPictureInPictureMode){wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;if(wide)selectedTab=0}
+        if(!isInPictureInPictureMode){wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;if(wide&&selectedTab!=0){selectTab(0);return}}
         applyPageLayout()
     }
     override fun onBackPressed(){
@@ -509,6 +516,7 @@ class MainActivity:Activity(){
     }
     private fun enterPip(){
         if(player==null){status.text="请先开始播放";return}
+        if(selectedTab!=0)selectTab(0)
         if(voiceOnly){status.text="语音模式请使用后台听直播，或先恢复画面";return}
         if(!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){status.text="设备不支持画中画";return}
         val params=PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()
@@ -517,7 +525,7 @@ class MainActivity:Activity(){
     override fun onPictureInPictureModeChanged(inPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if(inPictureInPictureMode){
-            selectedTab=0;danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
+            if(selectedTab!=0)selectTab(0);danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
         }else wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE
         applyPageLayout()
     }
@@ -782,7 +790,7 @@ class MainActivity:Activity(){
                 if(room==null)openOfficial(tile.platform,tile.keyword)else{favoriteRoom(room.room);notifyDataSetChanged()}
             }
             v.setOnClickListener{if(room==null)openOfficial(tile.platform,tile.keyword)else open(room.room)}
-            v.isClickable=true
+            v.isClickable=true;v.isFocusable=true
             return v
         }
     }
@@ -947,7 +955,7 @@ class MainActivity:Activity(){
     private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room,automatic:Boolean=false){
         if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){openOfficial(r.platform,"");return}
-        selectTab(0)
+        if(!automatic)selectTab(0)
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         task?.cancel(true);val ticket=++generation
         release()
@@ -1139,7 +1147,7 @@ class MainActivity:Activity(){
             h.manage.visibility=if(room==null)View.GONE else View.VISIBLE
             h.manage.setOnClickListener{room?.let{editFavorite(it)}}
             view.setOnClickListener{if(room!=null)open(room)else if(favorites.isEmpty())selectTab(1)}
-            view.isClickable=true
+            view.isClickable=true;view.isFocusable=true
             return view
         }
     }

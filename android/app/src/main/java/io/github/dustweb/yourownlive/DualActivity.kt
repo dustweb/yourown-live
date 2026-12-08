@@ -25,33 +25,38 @@ class DualActivity:Activity(){
     private var audible=0
     private data class Pane(val input:EditText,val select:Spinner,val status:TextView,val video:PlayerView,var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,var result:Resolved?=null,var line:Int=0)
     private val panes=ArrayList<Pane>()
-    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private val ui=MobileUi(this)
+    private fun dp(n:Int)=ui.dp(n)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         stopService(Intent(this,AudioService::class.java))
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(6),dp(4),dp(6),dp(4))}
-        val head=LinearLayout(this)
-        head.addView(Button(this).apply{text="返回";setOnClickListener{finish()}})
-        head.addView(TextView(this).apply{text="双屏 · 单路声音";textSize=17f},LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-        root.addView(head)
+        val root=ui.column().apply{setPadding(dp(12),dp(10),dp(12),dp(10));setBackgroundColor(MobileUi.bg)}
+        val head=ui.row()
+        head.addView(ui.button("‹ 返回",compact=true){finish()})
+        val header=ui.column().apply{setPadding(dp(12),0,0,0)}
+        header.addView(ui.label("双屏观看",21f,MobileUi.text,true))
+        header.addView(ui.gap(5));header.addView(ui.label("双路直播 · 单路声音",12f,MobileUi.muted))
+        head.addView(header,LinearLayout.LayoutParams(0,-2,1f))
+        root.addView(head);root.addView(ui.gap(12))
         repeat(2){i->
-            val wrap=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-            val row=LinearLayout(this)
-            val select=Spinner(this).apply{adapter=ArrayAdapter(this@DualActivity,android.R.layout.simple_spinner_dropdown_item,Platform.entries.map{it.label})}
+            val wrap=ui.card(10)
+            val row=ui.row()
+            val select=ui.spinner(Platform.entries.map{it.label})
             row.addView(select,LinearLayout.LayoutParams(dp(90),ViewGroup.LayoutParams.WRAP_CONTENT))
-            val input=EditText(this).apply{hint="房间号 / 直播链接";isSingleLine=true;textSize=13f}
-            row.addView(input,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-            row.addView(Button(this).apply{text="播放";setOnClickListener{open(i)}})
-            wrap.addView(row)
+            val input=ui.field(EditText(this).apply{hint="房间号 / 链接";isSingleLine=true})
+            row.addView(input,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6);marginEnd=dp(6)})
+            row.addView(ui.button("播放",primary=true,compact=true){open(i)})
+            wrap.addView(row);wrap.addView(ui.gap(9))
             val video=PlayerView(this).apply{useController=true;keepScreenOn=false}
             wrap.addView(video,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-            val bottom=LinearLayout(this)
-            val status=TextView(this).apply{text="第 "+(i+1)+" 路";maxLines=2;textSize=12f}
+            wrap.addView(ui.gap(8))
+            val bottom=ui.row()
+            val status=ui.label("第 "+(i+1)+" 路",12f,MobileUi.muted).apply{maxLines=2}
             bottom.addView(status,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-            bottom.addView(Button(this).apply{text="听此路";setOnClickListener{audible=i;applyAudio();status.text="当前声音：第 "+(i+1)+" 路"}})
-            bottom.addView(Button(this).apply{text="线路";setOnClickListener{choose(i)}})
+            bottom.addView(ui.button("听此路",compact=true){audible=i;applyAudio();status.text="当前声音：第 "+(i+1)+" 路"})
+            bottom.addView(ui.button("线路",compact=true){choose(i)})
             wrap.addView(bottom)
-            root.addView(wrap,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
+            root.addView(wrap,LinearLayout.LayoutParams(-1,0,1f).apply{if(i==1)topMargin=dp(10)})
             panes.add(Pane(input,select,status,video))
         }
         setContentView(root)

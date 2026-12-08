@@ -16,6 +16,7 @@ class OfficialWebActivity:Activity(){
     private lateinit var web:WebView
     private lateinit var platform:Platform
     private lateinit var currentUrl:TextView
+    private val ui=MobileUi(this)
     private fun activeXhs()=::web.isInitialized&&platform==Platform.XIAOHONGSHU&&!isFinishing&&!isDestroyed&&allowed(Uri.parse(web.url.orEmpty()))
     private fun selectRoom(room:Room){setResult(RESULT_OK,Intent().putExtra("platform",room.platform.name).putExtra("id",room.id));finish()}
     private fun allowed(url:Uri):Boolean{
@@ -28,9 +29,15 @@ class OfficialWebActivity:Activity(){
         platform=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()?:run{finish();return}
         if(platform==Platform.DIRECT){finish();return}
         val initial=intent.getStringExtra("url")?.takeIf{allowed(Uri.parse(it))}?:Discovery.official(platform,"")
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        val toolbar=LinearLayout(this)
-        fun add(text:String,action:()->Unit){toolbar.addView(Button(this).apply{this.text=text;setOnClickListener{action()}},LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))}
+        val root=ui.column().apply{setBackgroundColor(MobileUi.bg)}
+        val brand=ui.row().apply{setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(6))}
+        brand.addView(ui.platformMark(platform),LinearLayout.LayoutParams(ui.dp(44),ui.dp(38)))
+        val title=ui.column().apply{setPadding(ui.dp(10),0,0,0)}
+        title.addView(ui.label(platform.label+" 官方网页",18f,MobileUi.text,true))
+        title.addView(ui.gap(5));currentUrl=ui.label(Uri.parse(initial).host.orEmpty(),11f,MobileUi.muted).apply{maxLines=1};title.addView(currentUrl)
+        brand.addView(title,LinearLayout.LayoutParams(0,-2,1f));root.addView(brand)
+        val toolbar=ui.row().apply{setPadding(ui.dp(12),ui.dp(4),ui.dp(12),ui.dp(9))}
+        fun add(text:String,action:()->Unit){ui.addWeight(toolbar,ui.button(text,primary=text=="打开直播",compact=true,action=action))}
         add("返回"){if(web.canGoBack())web.goBack()else finish()}
         add("打开直播"){
             val room=runCatching{RoomInput.parse(web.url.orEmpty(),platform)}.getOrNull()
@@ -41,7 +48,6 @@ class OfficialWebActivity:Activity(){
         add("浏览器"){web.url?.let{url->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}}
         if(platform==Platform.XIAOHONGSHU)add("页面工具"){pageTools()}
         root.addView(toolbar)
-        currentUrl=TextView(this).apply{text=initial;maxLines=1;textSize=12f};root.addView(currentUrl)
         web=WebView(this)
         web.settings.apply{
             javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false
