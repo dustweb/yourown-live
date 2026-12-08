@@ -69,11 +69,11 @@ jobs:
       - name: Sign with fixed certificate
         id: sign
         env:
-          SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
+          SIGNING_BUNDLE: ${{ secrets.ANDROID_SINGING_BUNDLE }}
         shell: bash
         run: |
           if [ -z "$SIGNING_BUNDLE" ]; then
-            echo "::error::Repository secret ANDROID_SIGNING_BUNDLE was not provided to the publish job. The debug artifact remains available."
+            echo "::error::Repository secret ANDROID_SINGING_BUNDLE was not provided to the publish job. The debug artifact remains available."
             exit 1
           fi
           if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then

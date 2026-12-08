@@ -5,7 +5,7 @@ Current code: guest native resolvers for Bilibili, Huya, Douyu and Douyin; direc
 
 ## Builds
 JDK 17, Android SDK 35, Gradle 8.9. Run gradle -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease.
-CI uploads a debug APK and unsigned release after tests. Signed publishing is restricted to dustweb/yourown-live main, uses ANDROID_SIGNING_BUNDLE (JSON containing keystore, password, alias) and verifies the pinned certificate. Never commit or print the bundle. Back up the bundle privately. Debug APKs do not use the release identity; uninstall debug before switching if necessary. Every new release must increment versionCode and versionName. Alpha versions are prereleases and not Latest; stable releases use Latest.
+CI uploads a debug APK and unsigned release after tests. Signed publishing is restricted to dustweb/yourown-live main, uses ANDROID_SINGING_BUNDLE (JSON containing keystore, password, alias) and verifies the pinned certificate. Never commit or print the bundle. Back up the bundle privately. Debug APKs do not use the release identity; uninstall debug before switching if necessary. Every new release must increment versionCode and versionName. Alpha versions are prereleases and not Latest; stable releases use Latest.
 
 ## Upstream
 Sync upstream reference mirrors Gyf0402/yourown-live main into upstream-main daily and reports changed core files. It never runs upstream code or merges it automatically into signed Android main. Review and port upstream changes before releasing.
