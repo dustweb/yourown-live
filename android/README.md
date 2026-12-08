@@ -25,3 +25,5 @@ Release job now fails explicitly if the repository signing secret is unavailable
 
 ## 1.0.0-rc02 development
 Native discover/search adapter for four public live-room listing endpoints with bounded pagination, separate errors and official web fallback; room search is guest-only and service-dependent, not verified against current live responses. Scrolling chat overlay, persisted literal keyword blocking, size/opacity/area controls. Experimental H.265 HLS only for supported hardware on Bilibili/Douyin; enhanced HEVC-FLV is not claimed. Endpoint schemas independently implemented from public API examples; no GPL source code is copied.
+
+RC02: explicit foreground audio-only service, media-session notification pause/stop and screen-off playback (muxed streams may still transfer video data); user-triggered in-app APK download with bounded size, release checksum, package, version and pinned certificate checks, followed by system installer consent. Not yet device tested.

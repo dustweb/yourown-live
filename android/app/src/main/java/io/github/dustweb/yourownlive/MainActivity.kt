@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.util.Rational
 import android.content.Intent
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
@@ -45,6 +48,8 @@ class MainActivity:Activity(){
     private val executor=Executors.newSingleThreadExecutor()
     private val updateExecutor=Executors.newSingleThreadExecutor()
     private var checkingUpdate=false
+    private var downloadingUpdate=false
+    private var pendingApk:File?=null
     private lateinit var playerFrame:FrameLayout
     private lateinit var danmakuView:DanmakuView
     private var danmakuOptions=DanmakuOptions()
@@ -322,8 +327,8 @@ class MainActivity:Activity(){
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
     }
     private fun settingsMenu(){
-        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）")){_,i->
-            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show()}
+        AlertDialog.Builder(this).setTitle("设置").setItems(arrayOf("弹幕显示与关键词过滤","检查更新","官方平台网页","H.265 HLS 高清（实验）","后台听直播 / 停止后台音频")){_,i->
+            when(i){0->danmakuSettings();1->checkUpdate();2->officialMenu();3->AlertDialog.Builder(this).setTitle("H.265 HLS（实验）").setSingleChoiceItems(arrayOf("H.264 兼容优先","硬件支持时尝试 H.265 HLS"),if(LiveResolver.preferHevcHls)1 else 0){d,choice->LiveResolver.preferHevcHls=choice==1;getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",choice==1).apply();d.dismiss();status.text="下次解析时生效"}.setNegativeButton("取消",null).show();4->audioMenu()}
         }.show()
     }
     private fun officialMenu(){
@@ -419,8 +424,49 @@ class MainActivity:Activity(){
         dialog.show()
         fetch(true)
     }
+    private fun audioMenu(){
+        AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
+            if(i==1){stopService(Intent(this,AudioService::class.java));status.text="已请求停止后台音频";return@setItems}
+            val room=current
+            if(room==null){status.text="请先打开直播间";return@setItems}
+            val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id)
+            runCatching{
+                startForegroundService(intent)
+                ++generation;task?.cancel(true);release();stopChat();chatToggle.text="弹幕"
+                status.text="已切换后台音频，通知栏可暂停或停止"
+            }.onFailure{status.text="无法启动后台音频："+it.message}
+        }.show()
+    }
+    private fun downloadUpdate(update:UpdateChecker.Update){
+        if(downloadingUpdate)return
+        downloadingUpdate=true;status.text="正在校验并下载更新"
+        updateExecutor.submit{
+            val found=runCatching{ApkUpdater.download(this,update){progress->runOnUiThread{if(!isDestroyed)status.text="下载更新 "+progress+"%"}}}
+            runOnUiThread{
+                downloadingUpdate=false
+                if(isDestroyed||isFinishing)return@runOnUiThread
+                found.onSuccess{file->
+                    pendingApk=file;status.text="APK 签名及完整性校验通过"
+                    AlertDialog.Builder(this).setTitle("更新已下载").setMessage("应用包名、版本、SHA-256 及固定证书均已校验。是否打开系统安装器？")
+                        .setPositiveButton("安装"){_,_->installPending()}.setNegativeButton("稍后",null).show()
+                }.onFailure{status.text="更新失败："+(it.message?:"网络或校验错误")}
+            }
+        }
+    }
+    private fun installPending(){
+        val file=pendingApk?.takeIf{it.isFile}?:return
+        if(!packageManager.canRequestPackageInstalls()){
+            runCatching{startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)),203)}
+                .onFailure{status.text="请在系统设置允许本应用安装未知来源应用"}
+            return
+        }
+        runCatching{
+            val uri=FileProvider.getUriForFile(this,packageName+".updates",file)
+            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }.onFailure{status.text="无法打开安装器，请从 Releases 安装"}
+    }
     private fun checkUpdate(){
-        if(checkingUpdate)return
+        if(checkingUpdate||downloadingUpdate)return
         checkingUpdate=true
         val version=packageManager.getPackageInfo(packageName,0).versionName?:"0.0.0"
         status.text="正在检查自己的 GitHub 仓库更新"
@@ -432,8 +478,9 @@ class MainActivity:Activity(){
                 checked.onSuccess{update->
                     if(update==null)status.text="已是最新可用安卓版本："+version
                     else AlertDialog.Builder(this).setTitle("发现新版本 "+update.version)
-                        .setMessage("当前 "+version+"；请从本项目 Releases 下载正式签名 APK 后覆盖安装。")
-                        .setPositiveButton("查看下载"){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(update.page)))}}
+                        .setMessage("当前 "+version+"；可以在应用内下载并校验固定签名后安装。")
+                        .setPositiveButton("下载更新"){_,_->downloadUpdate(update)}
+                        .setNeutralButton("网页"){_,_->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(update.page)))}}
                         .setNegativeButton("稍后",null).show()
                 }.onFailure{status.text="检查更新失败，可在 GitHub Releases 查看"}
             }
@@ -441,6 +488,7 @@ class MainActivity:Activity(){
     }
     private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room,automatic:Boolean=false){
+        if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         task?.cancel(true);val ticket=++generation
         release()
         if(!automatic)refreshAttempts=0
@@ -615,6 +663,7 @@ class MainActivity:Activity(){
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==203){if(packageManager.canRequestPackageInstalls())installPending();return}
         if(resultCode!=RESULT_OK||requestCode !in setOf(EXPORT_CODE,IMPORT_CODE))return
         val uri=data?.data?:return
         if(requestCode==EXPORT_CODE){
