@@ -461,7 +461,7 @@ class MainActivity:ComponentActivity(){
         entryFeedback.text=""
         val d=Dialog(this)
         entryDialog=d
-        d.setContentView(ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(top,FrameLayout.LayoutParams(-1,-2))})
+        d.setContentView(ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(this@MainActivity.top,FrameLayout.LayoutParams(-1,-2))})
         d.setOnDismissListener{
             (top.parent as? ViewGroup)?.removeView(top)
             if(entryDialog===d){entryDialog=null;++inputRequest;shortTask?.cancel(true)}
