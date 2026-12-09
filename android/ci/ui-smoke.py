@@ -138,6 +138,33 @@ def background():
     raise AssertionError("Home did not background target: " + foreground())
 
 
+def search_smoke():
+    """No live endpoints are needed for direct-link and local-history checks."""
+    tab("发现")
+    require_text("发现直播")
+    tap("直播搜索关键词", "content-desc")
+    adb("shell", "input", "text", "HistorySmoke")
+    tap("搜索直播", "content-desc")
+    tap("清除搜索", "content-desc")
+    require_text("HistorySmoke")
+    tap("HistorySmoke")
+    require_text("HistorySmoke")
+    tap("清除搜索", "content-desc")
+    tap("直播搜索关键词", "content-desc")
+    adb("shell", "input", "text", "https://live.bilibili.com/h5/987654321")
+    tap("搜索直播", "content-desc")
+    require_text("直达直播间")
+    require_text("B站 · 987654321")
+    tap("清除搜索", "content-desc")
+    require_text("HistorySmoke")
+    launch(cold=True)
+    tab("发现")
+    require_text("HistorySmoke")
+    tap("清空")
+    gone("HistorySmoke")
+    log("PASS discoveryDirectRoomAndHistory")
+
+
 def main():
     RESULTS.mkdir(exist_ok=True)
     adb("shell", "input", "keyevent", "82")
@@ -150,6 +177,8 @@ def main():
     log("STEP cold launch")
     launch(cold=True)
     require_text("发现直播")
+    log("STEP discovery direct room and history")
+    search_smoke()
     log("STEP favorites and player")
     tab("收藏")
     require_text("关注的直播间")

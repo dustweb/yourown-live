@@ -89,7 +89,7 @@ object RoomInput {
         if(alias!=null)return room(aliases[alias.groupValues[1].lowercase()]?:error("不支持的平台"),alias.groupValues[2])
         if(s.startsWith("https://",true)||s.startsWith("http://",true)){
             val u=URI(s)
-            require(u.scheme.equals("https",true)&&u.host!=null&&u.userInfo==null&&u.port in setOf(-1,443)){"仅支持标准 HTTPS 地址"}
+            require(u.scheme.equals("https",true)&&u.host!=null&&u.userInfo==null){"仅支持 HTTPS 地址"}
             val p=linkPlatform(u.host.lowercase())
             if(p!=null){
                 val id=linkId(u,p)?:throw IllegalArgumentException("请输入具体直播间链接")

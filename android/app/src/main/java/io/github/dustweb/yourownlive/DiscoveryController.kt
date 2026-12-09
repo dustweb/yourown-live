@@ -52,7 +52,6 @@ internal class DiscoveryController(
     private var active=false
     private var closed=false
     private var loading=false
-    private var loaded=false
     private var hasMore=false
     private var platformIndex=0
     private var query=""
@@ -160,7 +159,7 @@ internal class DiscoveryController(
     private fun build(){
         page.addView(ui.gap(1))
         page.isFocusableInTouchMode=true
-        keyword=ui.field(EditText(activity).apply{hint="搜索主播、标题、房间号或链接";isSingleLine=true;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH})
+        keyword=ui.field(EditText(activity).apply{hint="搜索主播、标题、房间号或链接";contentDescription="直播搜索关键词";isSingleLine=true;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH})
         val icon=activity.getDrawable(R.drawable.ic_search)?.mutate()
         icon?.setTint(MobileUi.muted);icon?.setBounds(0,0,dp(18),dp(18));keyword.setCompoundDrawables(icon,null,null,null);keyword.compoundDrawablePadding=dp(9)
         val searchRow=ui.row();val searchBox=FrameLayout(activity)
@@ -294,7 +293,7 @@ internal class DiscoveryController(
         if(changed||force){
             val retain=force&&!changed&&!isLinkQuery()
             cancelRequests();cache.reset(retain);query=next
-            directRoom=null;linkError=null;loaded=false
+            directRoom=null;linkError=null
         }
         if(isLinkQuery()){
             if(directRoom==null&&!resolvingLink)resolveLink() else render()
@@ -336,7 +335,6 @@ internal class DiscoveryController(
     private fun render(){
         if(closed||!active)return
         loading=resolvingLink||(!isLinkQuery()&&cache.pending(selected))
-        loaded=!loading
         sectionTitle.text=if(query.isBlank())"热门" else "搜索"
         val native=if(isLinkQuery())emptyList() else DiscoverySearchPolicy.order(cache.rooms(selected),selected,query)
         tiles.clear()

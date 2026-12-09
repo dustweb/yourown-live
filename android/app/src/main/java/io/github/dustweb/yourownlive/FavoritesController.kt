@@ -71,7 +71,7 @@ internal class FavoritesController(
         }
         val host=FavoriteStore.validHost(room,states[room]?.hostId.orEmpty().ifBlank{hostHint})
         replace(items+Favorite(room,hostId=host,notifyOnLive=notifyOnLive),true)
-        onMessage(if(notifyOnLive) "已收藏并设置开播提醒"+if(LiveReminders.enabled(activity))"" else "，请启用全局提醒" else "已收藏 "+room.platform.label+" "+room.id)
+        onMessage(if(notifyOnLive) "已收藏并设置开播提醒"+(if(LiveReminders.enabled(activity))"" else "，请启用全局提醒") else "已收藏 "+room.platform.label+" "+room.id)
     }
     fun toggle(room:Room,hostHint:String=""){
         val old=items.firstOrNull{it.room==room}

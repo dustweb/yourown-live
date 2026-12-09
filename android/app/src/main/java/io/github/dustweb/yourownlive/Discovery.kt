@@ -34,7 +34,7 @@ object Discovery {
         return if(result.isFinite()&&result>=0&&result<=Long.MAX_VALUE.toDouble())result.toLong() else -1L
     }
     private fun JSONObject.firstText(vararg keys:String)=keys.asSequence().map{optString(it,"")}.firstOrNull{it.isNotBlank()&&it!="null"}.orEmpty()
-    private fun JSONObject.heat(vararg keys:String)=keys.asSequence().map{heat(optString(it,""))}.firstOrNull{it>=0}?:-1L
+    private fun JSONObject.heat(vararg keys:String):Long=keys.asSequence().map{Discovery.heat(optString(it,""))}.firstOrNull{it>=0}?:-1L
     private fun JSONObject.liveState(default:Boolean,vararg keys:String):Boolean{
         for(k in keys)when(optString(k,"").trim().lowercase(Locale.ROOT)){
             "1","true","on","live","living","online","开播","直播中"->return true

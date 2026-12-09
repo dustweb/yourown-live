@@ -33,6 +33,7 @@ grep -Fq 'INSTRUMENTATION_CODE: -1' smoke-results/instrumentation.txt
 # The independent test runner is now finished. UI must be exercised as a
 # real launcher process; do not start the Activity from inside Instrumentation.
 python3 android/ci/ui-smoke.py | tee smoke-results/ui.txt
+grep -Fxq 'PASS discoveryDirectRoomAndHistory' smoke-results/ui.txt
 grep -Fxq 'PASS navigationThemeAndLifecycle' smoke-results/ui.txt
 grep -Fxq 'PLATFORM_UI_OK' smoke-results/ui.txt
 echo "$variant: all independent runtime smoke checks passed"
