@@ -19,9 +19,9 @@
 
 ---
 
-## Android 1.0.0（正式版验收中）
+## Android 1.0.0
 
-本 fork 提供独立的 Android 10+ 手机客户端，支持五平台直播、收藏、原生播放器、双屏、画中画、后台音频和三态主题。当前公开基线为 RC09；正式版须通过真机验收。
+本 fork 提供独立的 Android 10+ 手机客户端，支持五平台直播、收藏、原生播放器、双屏、画中画、后台音频和三态主题。当前发布状态及安装包以本 fork 的 Releases 为准。1.0.0 须通过正式发布门禁。
 
 [Android 下载入口](https://github.com/dustweb/yourown-live/releases) · [安卓使用文档](android/README.md) · [变更记录](android/CHANGELOG.md)
 

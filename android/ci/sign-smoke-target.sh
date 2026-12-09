@@ -27,9 +27,8 @@ print(apk)
 PY
 }
 normal="$(apk_path android/app/build/outputs/apk/release)"
-minified="$(apk_path android/app/build/outputs/apk/minified)"
 harness="$(apk_path android/runtime-smoke/build/outputs/apk/release)"
-printf 'Located build outputs:\n  release=%s\n  minified=%s\n  test=%s\n' "$normal" "$minified" "$harness"
+printf 'Located build outputs:\n  release=%s\n  test=%s\n' "$normal" "$harness"
 mkdir -p smoke-apks
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -47,7 +46,6 @@ sign() {
         --out "$output" "$input"
 }
 sign "$normal" smoke-apks/release.apk
-sign "$minified" smoke-apks/minified.apk
 sign "$harness" smoke-apks/runtime-smoke.apk
 fingerprint() {
     local apk="$1" cert
@@ -61,7 +59,7 @@ fingerprint() {
     printf '%s\n' "$cert"
 }
 expected="$(fingerprint smoke-apks/runtime-smoke.apk)"
-for variant in release minified; do
+for variant in release; do
     actual="$(fingerprint "smoke-apks/$variant.apk")"
     [[ "$actual" == "$expected" ]] || { echo "::error::Test certificate mismatch: $variant"; exit 1; }
     "$aapt" dump badging "smoke-apks/$variant.apk" > "$work/$variant.badging"
@@ -72,6 +70,6 @@ grep -q "^package: name='io.github.dustweb.yourownlive.smoke' " "$work/harness.b
 "$aapt" dump xmltree smoke-apks/runtime-smoke.apk AndroidManifest.xml > "$work/harness.manifest"
 python3 android/ci/verify-smoke-manifest.py --self-test
 python3 android/ci/verify-smoke-manifest.py "$work/harness.manifest" || { cat "$work/harness.manifest"; exit 1; }
-(cd smoke-apks && sha256sum release.apk minified.apk runtime-smoke.apk > SHA256SUMS.txt)
-echo "All three APKs verified with the same temporary certificate."
+(cd smoke-apks && sha256sum release.apk runtime-smoke.apk > SHA256SUMS.txt)
+echo "Both APKs verified with the same temporary certificate."
 ls -lh smoke-apks/

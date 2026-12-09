@@ -1,5 +1,5 @@
-# RC09 R8 candidate only; do not change the normal release build until
-# the signed candidate passes live-stream and updater smoke tests.
+# v1.0.0 release candidate: preserve the R8 rules verified in RC09.
+# Stable publication is independently gated by device acceptance.
 # Keep Rhino interpreter/runtime classes used by native JS initialization.
 # Do not pin desktop shell/debugger tools: Android lacks AWT and Swing.
 -keep class !org.mozilla.javascript.tools.**,org.mozilla.javascript.** { *; }

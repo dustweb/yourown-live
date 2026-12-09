@@ -32,6 +32,9 @@ object UpdateChecker {
             check(response.isSuccessful){"检查更新 HTTP "+response.code}
             JSONArray(response.body?.string()?:error("更新响应为空"))
         }
+        return select(array,current)
+    }
+    internal fun select(array:JSONArray,current:String):Update?{
         var best:Update?=null
         val allowPreview=current.contains("-")
         for(i in 0 until array.length()){

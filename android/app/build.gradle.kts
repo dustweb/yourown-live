@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.dustweb.yourownlive"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10008
-        versionName = "1.0.0-rc09"
+        versionCode = 10009
+        versionName = "1.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -18,9 +18,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        create("minified") {
-            initWith(getByName("release"))
-            matchingFallbacks += listOf("release")
+        getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

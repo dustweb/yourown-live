@@ -2,7 +2,7 @@
 
 独立安卓直播客户端，基于原项目 MIT 许可。Android 10 及以上（最低 API 29），Kotlin / Media3，支持安卓手机、平板与折叠屏，不需要 Root 或自建服务。
 
-当前公开发布基线为 1.0.0-rc09，正式版 1.0.0 正在验收。请以 [本 fork 的 Releases](https://github.com/dustweb/yourown-live/releases) 为准。不要安装上游桌面端 EXE。
+当前公开下载版本以 Releases 为准；1.0.0 使用正式 R8 压缩构建，发布前须完成签名候选包验收。请以 [本 fork 的 Releases](https://github.com/dustweb/yourown-live/releases) 为准。不要安装上游桌面端 EXE。
 
 ## 安装与更新
 
@@ -50,11 +50,10 @@ JDK 17 / SDK 35 / Gradle 8.9。运行：
 
 - gradle -p android :app:testDebugUnitTest
 - gradle -p android :app:assembleDebug :app:assembleRelease
-- gradle -p android :app:assembleMinified（独立 R8 验证变体）
 - gradle -p android :runtime-smoke:assembleRelease（独立系统反射测试器）
 
-Android 15 运行验证统一由 `.github/workflows/android-smoke.yml` 编排：独立 `:runtime-smoke` 检查 Rhino/Media3 运行时，宿主 `android/ci/ui-smoke.py` 检查界面导航、主题、弹窗和前后台生命周期。旧 AndroidX androidTest 冒烟入口已移除，JVM 单元测试保持不变。
+Android 15 运行验证统一由 `.github/workflows/android.yml` 编排：独立 `:runtime-smoke` 检查 Rhino/Media3 运行时，宿主 `android/ci/ui-smoke.py` 检查界面导航、主题、弹窗和前后台生命周期。旧 AndroidX androidTest 冒烟入口已移除，JVM 单元测试保持不变。
 
-发布签名保持固定，签名材料不提交仓库。正式版须通过 [真机验收清单](RELEASE_CHECKLIST.md)；R8 试验包不能仅因构建成功就自动转正。
+发布签名保持固定，签名材料不提交仓库。1.0.0 候选包由 `android-verify` 分支生成，完整构建、运行测试、固定签名及 RC08/RC09 覆盖升级通过后供 [真机验收](RELEASE_CHECKLIST.md)。仅在明确完成真机验收后，才从 main 手动批准发布已验证的原始签名产物，不重新打包。
 
 [开发历史](CHANGELOG.md) · [上游项目](https://github.com/Gyf0402/yourown-live)

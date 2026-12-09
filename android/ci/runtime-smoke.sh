@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-variant="${VARIANT:?missing variant}"
-case "$variant" in release|minified) ;; *) echo "::error::Invalid variant $variant"; exit 2 ;; esac
+variant=release
 mkdir -p smoke-results
 collect() {
     adb logcat -d -s AndroidRuntime:E TestRunner:I TestRunner:W > smoke-results/runtime.log 2>&1 || true

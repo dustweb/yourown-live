@@ -97,3 +97,8 @@ The independent Android 15 emulator smoke workflow runs on ordinary and minified
 - 提交 3b563a9 的普通 APK、R8 APK、固定签名构建与 Android 15 独立反射/ADB 界面验证均已通过。
 - 删除已被独立运行验证完全替代的 ReleaseSmokeTest.kt、proguard-android-test.pro、4 项 androidTestImplementation 和 AndroidJUnitRunner 声明，仅保留一套设备运行验证入口；原 JVM 回归测试不变。
 - R8 明确保留 ThemeMode、Platform、BufferProfile 三个持久化枚举及其成员，防止未来优化、改名、枚举拆箱或删除成员影响配置兼容性。普通发行包、固定证书、版本号与真实设备验收门禁不变。
+
+### v1.0.0 正式候选配置
+- 在验证分支准备 versionCode 10009/versionName 1.0.0，release 默认开启经过 RC09 验证的 R8 与资源压缩，移除临时 minified build type。
+- 单流水线生成普通 Debug 和正式 R8 Release，独立系统反射/宿主 ADB 冒烟及固定签名升级回归；RC08、RC09 使用真实历史发布包，验证覆盖安装后的收藏、备注、分组、置顶和缓冲配置，RC09 额外核验主题持久化。真实设备与登录凭据不由模拟器替代。
+- 稳定版发布单独批准，main 必须与已通过验证的签名候选产物提交完全相同，发布原产物并固定版本文件名，不更换签名、不覆盖历史 Release。
