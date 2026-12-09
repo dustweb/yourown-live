@@ -209,6 +209,8 @@ internal class FavoritesController(
                 val updated=old.copy(alias=alias.text.toString().trim().take(48),group=group.text.toString().trim().take(32),pinned=pin.isChecked,notifyOnLive=remind.isChecked)
                 replace(items.map{if(it.room==room)updated else it},true);close()
                 if(remind.isChecked&&!LiveReminders.enabled(activity))onMessage("请在设置中启用开播提醒") else onMessage("收藏设置已保存")
+            });body.addView(ui.gap(8));body.addView(ui.button("添加到桌面"){
+                close();onMessage(RoomShortcuts.pin(activity,room,old.alias))
             });body.addView(ui.gap(8));body.addView(ui.button("删除收藏"){
                 close();AlertDialog.Builder(activity).setTitle("删除此收藏？").setPositiveButton("删除"){_,_->remove(room)}.setNegativeButton("取消",null).show()
             })

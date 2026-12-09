@@ -218,7 +218,7 @@ class MainActivity:ComponentActivity(){
         pages.addView(watchScroll,FrameLayout.LayoutParams(-1,-1))
         lower=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
         pages.addView(lower,FrameLayout.LayoutParams(-1,-1))
-        favoritesController=FavoritesController(this,getPreferences(MODE_PRIVATE),lower,ui,workers.storage,{status.text=it},{discoveryController?.favoritesChanged();updateFavoriteAction()},{open(it)},{selectTab(1)},{backupMenu()},{showRecentRooms()},{showHistory()})
+        favoritesController=FavoritesController(this,getPreferences(MODE_PRIVATE),lower,ui,workers.storage,{status.text=it},{discoveryController?.favoritesChanged();updateFavoriteAction();syncRoomShortcuts()},{open(it)},{selectTab(1)},{backupMenu()},{showRecentRooms()},{showHistory()})
         discoveryPage=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
         pages.addView(discoveryPage,FrameLayout.LayoutParams(-1,-1))
         settingsPage=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;visibility=View.GONE}
@@ -256,7 +256,7 @@ class MainActivity:ComponentActivity(){
         wide=explicitFullscreen||autoFullscreen(resources.configuration)
         ScreenInsets.bind(this,shell){wide||isInPictureInPictureMode}
         recentRooms=RecentRooms.decode(getPreferences(MODE_PRIVATE).getString("recentRooms","[]").orEmpty())
-        favoritesController.load();renderRecent();LiveReminders.sync(this)
+        favoritesController.load();renderRecent();syncRoomShortcuts();LiveReminders.sync(this)
         status.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
@@ -275,12 +275,12 @@ class MainActivity:ComponentActivity(){
             }
         }
         onBackPressedDispatcher.addCallback(this,backCallback)
-        selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
+        selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION||intent?.action==RoomShortcuts.ACTION)0 else start)
         SleepTimer.listen(this){expired->
             if(expired){stopPlayback(false);status.text="定时关闭已到期"}
             updateTimerUi()
         }
-        val shared=intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION
+        val shared=intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION||intent?.action==RoomShortcuts.ACTION
         receiveShare(intent)
         if(!shared&&savedInstanceState?.getLong("sleepExpirationSerial",0L)==SleepTimer.expirationSerial)savedInstanceState?.getString("restoreRoom")?.let{id->
             runCatching{RoomInput.parse(id,Platform.valueOf(savedInstanceState.getString("restorePlatform").orEmpty()))}.onSuccess{room->
@@ -519,12 +519,15 @@ class MainActivity:ComponentActivity(){
         }
         playerOverlay.updateFavorite()
     }
+    private fun syncRoomShortcuts(){
+        if(::favoritesController.isInitialized)RoomShortcuts.sync(this,favoritesController.snapshot(),recentRooms)
+    }
     private fun rememberRoom(room:Room,title:String){
         val next=RecentRooms.push(recentRooms,room,title)
         if(next!=recentRooms){
             recentRooms=next
             getPreferences(MODE_PRIVATE).edit().putString("recentRooms",RecentRooms.encode(next)).apply()
-            renderRecent()
+            renderRecent();syncRoomShortcuts()
         }
     }
     private fun renderRecent(){
@@ -553,7 +556,7 @@ class MainActivity:ComponentActivity(){
         val snapshot=recentRooms.toList()
         ui.chooseSheet("最近观看",snapshot.map{it.title.ifBlank{it.room.id}}+"清空观看记录",details=snapshot.map{it.room.platform.label+" · "+it.room.id}+"仅清除最近房间，不影响收藏和时长统计"){i->
             if(i<snapshot.size)open(snapshot[i].room)
-            else AlertDialog.Builder(this).setTitle("清空最近观看？").setPositiveButton("清空"){_,_->recentRooms=emptyList();getPreferences(MODE_PRIVATE).edit().remove("recentRooms").apply();renderRecent()}.setNegativeButton("取消",null).show()
+            else AlertDialog.Builder(this).setTitle("清空最近观看？").setPositiveButton("清空"){_,_->recentRooms=emptyList();getPreferences(MODE_PRIVATE).edit().remove("recentRooms").apply();renderRecent();syncRoomShortcuts()}.setNegativeButton("取消",null).show()
         }
     }
     private fun showSettings(){
@@ -786,6 +789,12 @@ class MainActivity:ComponentActivity(){
         receiveShare(intent)
     }
     private fun receiveShare(intent:Intent?){
+        if(intent?.action==RoomShortcuts.ACTION){
+            val room=RoomShortcuts.fromIntent(intent)
+            intent.action=null
+            if(room!=null)open(room)else status.text="无效的直播间快捷方式"
+            return
+        }
         if(intent?.action==LiveReminders.ACTION){
             val room=runCatching{RoomInput.parse(intent.getStringExtra("id").orEmpty(),Platform.valueOf(intent.getStringExtra("platform").orEmpty()))}.getOrNull()
             if(room!=null&&favoritesController.contains(room))open(room)
@@ -945,6 +954,10 @@ class MainActivity:ComponentActivity(){
         runCatching{officialResult.launch(Intent(this,OfficialWebActivity::class.java).putExtra("platform",p.name).putExtra("url",Discovery.official(p,q)).putExtra("keyword",q.take(80)))}.onFailure{status.text="无法打开官方网页"}
     }
     private fun openDual(){
+        if(PlaybackNetwork.needsConsent(playback.cellularGuard,PlaybackNetwork.metered(this))){
+            confirmMetered{approved->if(approved&&!isDestroyed){PlaybackNetwork.accept();openDual()}}
+            return
+        }
         val r=current
         val intent=Intent(this,DualActivity::class.java)
         if(r!=null)intent.putExtra("platform",r.platform.name).putExtra("id",r.id)
@@ -997,17 +1010,24 @@ class MainActivity:ComponentActivity(){
         }
         updateRows();refreshLoginStatus(true){updateRows()}
     }
+    private fun startBackgroundAudio(room:Room){
+        if(PlaybackNetwork.needsConsent(playback.cellularGuard,PlaybackNetwork.metered(this))){
+            confirmMetered{approved->if(approved&&!isDestroyed){PlaybackNetwork.accept();startBackgroundAudio(room)}}
+            return
+        }
+        val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id).putExtra("sleepExpirationSerial",SleepTimer.expirationSerial)
+        runCatching{
+            startForegroundService(intent)
+            playback.stop(false);chatController.stopChat();chatController.updateChatAction()
+            status.text="已切换后台音频，通知栏可暂停或停止"
+        }.onFailure{status.text="无法启动后台音频"}
+    }
     private fun audioMenu(){
         AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
             if(i==1){SleepTimer.cancel();stopService(Intent(this,AudioService::class.java));status.text="已请求停止后台音频";return@setItems}
             val room=current
             if(room==null){status.text="请先打开直播间";return@setItems}
-            val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id).putExtra("sleepExpirationSerial",SleepTimer.expirationSerial)
-            runCatching{
-                startForegroundService(intent)
-                playback.stop(false);chatController.stopChat();chatController.updateChatAction()
-                status.text="已切换后台音频，通知栏可暂停或停止"
-            }.onFailure{status.text="无法启动后台音频："+it.message}
+            startBackgroundAudio(room)
         }.show()
     }
     private fun downloadUpdate(update:UpdateChecker.Update){

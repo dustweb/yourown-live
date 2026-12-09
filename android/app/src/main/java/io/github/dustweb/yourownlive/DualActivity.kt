@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.content.res.Configuration
 import android.content.Intent
+import android.app.AlertDialog
+import androidx.media3.ui.AspectRatioFrameLayout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -28,11 +30,15 @@ class DualActivity:Activity(){
     private var expanded=-1
     private var previousAudible=0
     private var foreground=false
+    private val order=mutableListOf(0,1)
+    private var meteredDialog:AlertDialog?=null
+    private val prefs by lazy{getSharedPreferences("MainActivity",MODE_PRIVATE)}
     private lateinit var paneContainer:LinearLayout
     private lateinit var collapse:Button
     private data class Pane(
         val wrap:LinearLayout,val input:EditText,val select:Spinner,val status:TextView,
-        val video:PlayerView,val listen:Button,val expand:Button,
+        val video:PlayerView,val listen:Button,val expand:Button,val aspectAction:Button,
+        var aspect:VideoAspectMode=VideoAspectMode.FIT,
         var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,
         var result:Resolved?=null,var line:Int=0,var room:Room?=null,
         val attempted:MutableSet<DeferredLine> = HashSet(),
@@ -51,10 +57,11 @@ class DualActivity:Activity(){
         head.addView(ui.button("‹ 返回",compact=true){finish()})
         val header=ui.column().apply{setPadding(dp(12),0,0,0)}
         header.addView(ui.label("双屏观看",21f,MobileUi.text,true))
-        header.addView(ui.gap(5));header.addView(ui.label("双路直播 · 单路声音",12f,MobileUi.muted))
+        header.addView(ui.gap(5));header.addView(ui.label("双路直播 · 可双静音",12f,MobileUi.muted))
         head.addView(header,LinearLayout.LayoutParams(0,-2,1f))
         collapse=ui.button("恢复双屏",compact=true){focus(-1)}.apply{visibility=View.GONE}
-        head.addView(collapse);root.addView(head);root.addView(ui.gap(10))
+        head.addView(collapse);root.addView(head)
+        root.addView(ui.button("交换主副屏",compact=true){swapPanes()});root.addView(ui.gap(8))
         paneContainer=ui.column();root.addView(paneContainer,LinearLayout.LayoutParams(-1,0,1f))
         repeat(2){i->
             val wrap=ui.card(8)
@@ -70,13 +77,18 @@ class DualActivity:Activity(){
             val status=ui.label("第 "+(i+1)+" 路 · 点击放大",12f,MobileUi.muted).apply{maxLines=2;setOnClickListener{focus(if(expanded==i)-1 else i)}}
             wrap.addView(status,LinearLayout.LayoutParams(-1,-2));wrap.addView(ui.gap(4))
             val bottom=ui.row()
-            val listen=ui.button("听此路",compact=true){audible=i;applyAudio()}
+            val listen=ui.button("发声",compact=true){audible=if(audible==i)-1 else i;if(expanded>=0)previousAudible=audible;applyAudio()}
             ui.addWeight(bottom,listen)
             ui.addWeight(bottom,ui.button("线路",compact=true){choose(i)})
             val expand=ui.button("放大",compact=true){focus(if(expanded==i)-1 else i)}
             ui.addWeight(bottom,expand)
-            wrap.addView(bottom);paneContainer.addView(wrap)
-            panes.add(Pane(wrap,input,select,status,video,listen,expand))
+            wrap.addView(bottom)
+            val extra=ui.row()
+            ui.addWeight(extra,ui.button("重连",compact=true){reconnect(i)})
+            val aspect=ui.button("画面：适应画面",compact=true){cycleAspect(i)}
+            ui.addWeight(extra,aspect);wrap.addView(extra)
+            paneContainer.addView(wrap)
+            panes.add(Pane(wrap,input,select,status,video,listen,expand,aspect))
         }
         setContentView(root);ScreenInsets.bind(this,root);layoutPanes()
         val p=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()
@@ -86,11 +98,12 @@ class DualActivity:Activity(){
     private fun layoutPanes(){
         val horizontal=expanded<0&&resources.configuration.screenWidthDp>=720
         paneContainer.orientation=if(horizontal)LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        panes.forEachIndexed{i,p->
+        order.forEachIndexed{position,i->
+            val p=panes[i]
             val shown=expanded<0||expanded==i
             p.wrap.visibility=if(shown)View.VISIBLE else View.GONE
-            p.wrap.layoutParams=if(horizontal)LinearLayout.LayoutParams(0,-1,1f).apply{if(i==1)marginStart=dp(9)}
-                else LinearLayout.LayoutParams(-1,0,1f).apply{if(i==1&&expanded<0)topMargin=dp(9)}
+            p.wrap.layoutParams=if(horizontal)LinearLayout.LayoutParams(0,-1,1f).apply{if(position==1)marginStart=dp(9)}
+                else LinearLayout.LayoutParams(-1,0,1f).apply{if(position==1&&expanded<0)topMargin=dp(9)}
             p.expand.text=if(expanded==i)"缩小" else "放大"
         }
         collapse.visibility=if(expanded>=0)View.VISIBLE else View.GONE
@@ -100,13 +113,46 @@ class DualActivity:Activity(){
         if(i==expanded)return
         if(i>=0){
             if(expanded<0)previousAudible=audible
-            expanded=i;audible=i
+            expanded=i;if(audible>=0)audible=i
         }else{
             expanded=-1;audible=previousAudible
         }
         layoutPanes()
     }
-    private fun open(i:Int,resumeRoom:Room?=null,resuming:Boolean=false){
+    private fun swapPanes(){
+        // Reorder the existing view subtrees. Each logical pane keeps its
+        // player, resolver generation, room, pending callbacks and sound owner.
+        order.reverse()
+        paneContainer.removeAllViews()
+        order.forEach{paneContainer.addView(panes[it].wrap)}
+        layoutPanes()
+    }
+    private fun cycleAspect(i:Int){
+        val pane=panes[i]
+        pane.aspect=pane.aspect.next()
+        pane.video.resizeMode=when(pane.aspect){
+            VideoAspectMode.FIT->AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoAspectMode.FILL->AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoAspectMode.STRETCH->AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+        pane.aspectAction.text="画面："+pane.aspect.label
+    }
+    private fun reconnect(i:Int){
+        val pane=panes[i]
+        val room=pane.room
+        if(room!=null)open(i,room,true,true)else open(i,forceFresh=true)
+    }
+    private fun guardMode()=CellularGuardMode.fromName(prefs.getString("cellularGuard",null))
+    private fun quality()=PlaybackPolicy.effectiveQuality(QualityPreference.fromName(prefs.getString("qualityPreference",null)),PlaybackNetwork.metered(this),guardMode())
+    private fun open(i:Int,resumeRoom:Room?=null,resuming:Boolean=false,forceFresh:Boolean=false){
+        if(PlaybackNetwork.needsConsent(guardMode(),PlaybackNetwork.metered(this))){
+            meteredDialog?.dismiss()
+            val dialog=AlertDialog.Builder(this).setTitle("正在使用计费网络").setMessage("双屏直播可能消耗较多流量，是否继续？")
+                .setPositiveButton("继续播放"){_,_->PlaybackNetwork.accept();open(i,resumeRoom,resuming,forceFresh)}
+                .setNegativeButton("取消",null).create()
+            meteredDialog=dialog;dialog.setOnDismissListener{if(meteredDialog===dialog)meteredDialog=null};dialog.show()
+            return
+        }
         val pane=panes[i]
         val value=if(resuming)pane.pendingInput else pane.input.text.toString()
         val platform=if(resuming)pane.pendingPlatform else Platform.entries[pane.select.selectedItemPosition.coerceAtLeast(0)]
@@ -115,12 +161,17 @@ class DualActivity:Activity(){
         val ticket=++pane.generation
         pane.task?.cancel(true);release(pane);pane.result=null;pane.room=resumeRoom;pane.attempted.clear()
         pane.switching=false;pane.resolving=true;pane.requested=true;pane.suspended=null;pane.status.text="正在解析"
+        val pref=quality()
         pane.task=NetworkScope.submit(worker){
-            val found=runCatching{val room=resumeRoom?:ShareLink.resolve(value,platform);room to LiveResolver.resolve(room)}
+            val found=runCatching{
+                val room=resumeRoom?:ShareLink.resolve(value,platform)
+                if(forceFresh)LiveResolver.invalidateRoom(room)
+                room to LiveResolver.resolve(room,forceFresh=forceFresh,quality=pref)
+            }
             runOnUiThread{
                 if(isDestroyed||isFinishing||pane.generation!=ticket)return@runOnUiThread
                 pane.task=null;pane.resolving=false
-                found.onSuccess{pane.room=it.first;pane.result=it.second;play(i,0)}
+                found.onSuccess{pane.room=it.first;pane.result=it.second;val line=PlaybackPolicy.selectStreamIndex(it.second.streams,pref,false,CellularGuardMode.OFF);if(line>=0)play(i,line)else{pane.requested=false;pane.status.text="暂无可用线路"}}
                     .onFailure{pane.requested=false;pane.status.text="解析失败，可重新连接"}
             }
         }
@@ -158,7 +209,7 @@ class DualActivity:Activity(){
     }
     private fun applyAudio(){
         panes.forEachIndexed{i,p->
-            ui.styleButton(p.listen,i==audible);p.listen.text=if(i==audible)"当前声音" else "听此路"
+            ui.styleButton(p.listen,i==audible);p.listen.text=if(i==audible)"静音" else "发声"
             p.player?.let{
                 it.volume=if(i==audible)1f else 0f
                 it.setAudioAttributes(AudioAttributes.DEFAULT,i==audible);it.setHandleAudioBecomingNoisy(true)
@@ -219,7 +270,7 @@ class DualActivity:Activity(){
         }
     }
     override fun onStop(){
-        super.onStop();foreground=false;ui.dismissSheet()
+        super.onStop();foreground=false;meteredDialog?.dismiss();ui.dismissSheet()
         panes.forEach{p->
             p.suspended=ResumeSnapshot(!isFinishing&&p.requested&&(p.resolving||p.switching||p.player?.playWhenReady==true),SystemClock.elapsedRealtime())
             ++p.generation;p.task?.cancel(true);p.task=null;p.resolving=false;p.switching=false
@@ -228,7 +279,7 @@ class DualActivity:Activity(){
         }
     }
     override fun onDestroy(){
-        ui.dismissSheet()
+        meteredDialog?.dismiss();ui.dismissSheet()
         panes.forEach{++it.generation;it.task?.cancel(true);release(it)}
         worker.shutdownNow();super.onDestroy()
     }
