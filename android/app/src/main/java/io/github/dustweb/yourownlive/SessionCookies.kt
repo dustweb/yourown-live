@@ -30,6 +30,7 @@ object SessionCookies {
     private val huya=setOf("yyuid","udb_uid","username")
     private val douyin=setOf("sessionid","sessionid_ss","sid_tt","uid_tt","ttwid","odin_tt")
     private val xhs=setOf("web_session")
+    internal fun authenticatedXhsSession(value:String?):Boolean=value.orEmpty().trim().let{it.length in 24..8192&&!it.startsWith("0300")&&!it.contains('\r')&&!it.contains('\n')}
     private fun read(url:String,allow:Set<String>):Map<String,String>{
         return runCatching{CookieManager.getInstance().getCookie(url).orEmpty().split(';').mapNotNull{
             val part=it.trim();val at=part.indexOf('=')
@@ -41,7 +42,7 @@ object SessionCookies {
         Platform.HUYA->read("https://www.huya.com/",huya).keys.any{it in setOf("yyuid","udb_uid")}
         Platform.DOUYU->read("https://www.douyu.com/",douyu).keys.any{it in setOf("acf_auth","dy_auth")}
         Platform.DOUYIN->read("https://www.douyin.com/",douyin).keys.any{it in setOf("sessionid","sessionid_ss","sid_tt")}
-        Platform.XIAOHONGSHU->read("https://www.xiaohongshu.com/",xhs)["web_session"]?.let{it.length>=12&&!it.startsWith("0300")}==true
+        Platform.XIAOHONGSHU->authenticatedXhsSession(read("https://www.xiaohongshu.com/",xhs)["web_session"])
         Platform.DIRECT->false
     }
     fun douyuDid():String?{

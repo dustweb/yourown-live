@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 // Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
-data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false,val deferredLine:DeferredLine?=null)
+data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false,val deferredLine:DeferredLine?=null,val qualityHint:Int?=null)
 data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false,val deferred:List<DeferredLine> = emptyList())
 object LiveResolver {
     internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
@@ -87,7 +87,7 @@ object LiveResolver {
         Platform.HUYA->huya(r,forceAvc||forceFresh)
         Platform.DOUYU->douyu(r,forceAvc||forceFresh,quality)
         Platform.DOUYIN->douyin(r,forceAvc,forceFresh)
-        Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r)
+        Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r,forceFresh)
     }
     private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
     @Volatile var preferHevcHls=false

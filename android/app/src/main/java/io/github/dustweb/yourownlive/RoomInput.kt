@@ -29,6 +29,19 @@ object XhsLinks{
         if(rest.size !in 1..2)return null
         return rest.filter{it.matches(Regex("[0-9]{12,21}"))}.singleOrNull()
     }
+    /** Called only by the verified official short-link redirect handler. */
+    internal fun appRedirect(raw:String):Room?=runCatching{
+        if(raw.length>4096)return@runCatching null
+        val uri=URI(raw)
+        if(!uri.scheme.equals("xhsdiscover",true)||uri.userInfo!=null||uri.fragment!=null)return@runCatching null
+        val ids=uri.rawQuery.orEmpty().split('&').mapNotNull{part->
+            val key=part.substringBefore('=')
+            if(key!="room_id"&&key!="roomId")null
+            else java.net.URLDecoder.decode(part.substringAfter('=',""),"UTF-8").trim()
+        }
+        val id=ids.distinct().singleOrNull()?.takeIf{it.matches(Regex("[0-9]{12,21}"))}?:return@runCatching null
+        Room(Platform.XIAOHONGSHU,id)
+    }.getOrNull()
     @Synchronized fun remember(id:String,uri:URI){
         if(id=="home"||this.id(uri)!=id)return
         val clean=uri.toASCIIString().substringBefore('#')

@@ -73,10 +73,11 @@ object PlaybackPolicy{
         val q=Regex("^画质\\s+(\\d+)$").matchEntire(s)?.groupValues?.get(1)?.toIntOrNull()
         return when(q){10000->5;400->4;250->3;150->2;80->1;else->null}
     }
-    internal fun selectLabelIndex(labels:List<String>,pref:QualityPreference):Int{
-        if(labels.isEmpty())return -1
-        val ranked=labels.mapIndexedNotNull{i,s->qualityRank(s)?.let{i to it}}
-        if(ranked.isEmpty())return when(pref){QualityPreference.HIGHEST->0;QualityPreference.BALANCED->(labels.size-1)/2;QualityPreference.DATA_SAVER->labels.lastIndex}
+    internal fun selectLabelIndex(labels:List<String>,pref:QualityPreference):Int=selectRanks(labels.map(::qualityRank),pref)
+    private fun selectRanks(ranks:List<Int?>,pref:QualityPreference):Int{
+        if(ranks.isEmpty())return -1
+        val ranked=ranks.mapIndexedNotNull{i,rank->rank?.let{i to it}}
+        if(ranked.isEmpty())return when(pref){QualityPreference.HIGHEST->0;QualityPreference.BALANCED->(ranks.size-1)/2;QualityPreference.DATA_SAVER->ranks.lastIndex}
         val target=when(pref){
             QualityPreference.HIGHEST->ranked.maxOf{it.second}
             QualityPreference.DATA_SAVER->ranked.minOf{it.second}
@@ -85,7 +86,7 @@ object PlaybackPolicy{
         return ranked.first{it.second==target}.first
     }
     fun selectStreamIndex(streams:List<Stream>,pref:QualityPreference,metered:Boolean,cellularGuard:CellularGuardMode)=
-        selectLabelIndex(streams.map{it.label},effectiveQuality(pref,metered,cellularGuard))
+        selectRanks(streams.map{it.qualityHint?.takeIf{rank->rank in 0..5}?:qualityRank(it.label)},effectiveQuality(pref,metered,cellularGuard))
     internal fun biliQualities(pref:QualityPreference)=when(pref){
         QualityPreference.HIGHEST->listOf("10000","400","150")
         QualityPreference.BALANCED->listOf("150","80","250","400","10000")
