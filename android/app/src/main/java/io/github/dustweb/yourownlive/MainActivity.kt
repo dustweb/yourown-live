@@ -157,6 +157,7 @@ class MainActivity:ComponentActivity(){
         get()=playerOverlay.playerLocked
         set(value){playerOverlay.playerLocked=value}
     private var decoderPrompt:AlertDialog?=null
+    private var meteredPrompt:AlertDialog?=null
     private var voiceOnly=false
     private val voiceProbe=VoiceProbe()
     private var voiceDetection=1
@@ -499,6 +500,7 @@ class MainActivity:ComponentActivity(){
     }
     private fun stopPlayback(clearRoom:Boolean){
         decoderPrompt?.dismiss()
+        meteredPrompt?.dismiss();PlaybackNetwork.resetConsent()
         SleepTimer.cancel()
         ++inputRequest;shortTask?.cancel(true)
         playback.stop(clearRoom);chatController.stopChat()
@@ -565,6 +567,8 @@ class MainActivity:ComponentActivity(){
                     if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
                 }){codecMenu()},
                 entry("播放缓冲","低延迟、均衡、稳定",{bufferProfile.label}){bufferMenu()},
+                entry("默认画质","最高、高清优先、省流优先",{playback.qualityPreference.label}){qualityMenu()},
+                entry("移动网络保护","计费网络自动省流或播放前确认",{playback.cellularGuard.label}){cellularGuardMenu()},
                 entry("解码兼容模式","默认硬解优先 / 优先软件解码",{playback.decoderMode.label}){decoderMenu()},
                 entry("定时关闭","到期停止播放器与后台音频",{SleepTimer.label()}){sleepTimerMenu()},
                 entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){playerOverlay.cycleAspectMode()},
@@ -613,6 +617,32 @@ class MainActivity:ComponentActivity(){
         selectTab(0);ensureWatchPage()
         playback.reconnect()
         showNotice(if(room.platform==Platform.DIRECT)"正在重新连接原直链" else "正在重新获取直播线路")
+    }
+    private fun qualityMenu(){
+        val options=QualityPreference.entries
+        ui.chooseSheet("默认画质",options.map{it.label},playback.qualityPreference.ordinal,
+            listOf("优先最高可用画质","优先高清档","优先最低可用画质，实际流量由平台决定")){i->
+            playback.setQuality(options[i]);settingsController?.refresh()
+        }
+    }
+    private fun cellularGuardMenu(){
+        val options=CellularGuardMode.entries
+        ui.chooseSheet("移动网络保护",options.map{it.label},playback.cellularGuard.ordinal,
+            listOf("按默认画质播放","计费网络优先省流","计费网络播放前确认，本次会话不重复提示")){i->
+            playback.setCellularGuard(options[i]);settingsController?.refresh()
+        }
+    }
+    private fun confirmMetered(answer:(Boolean)->Unit){
+        if(isFinishing||isDestroyed||isInPictureInPictureMode){answer(false);return}
+        meteredPrompt?.dismiss()
+        var agreed=false
+        val dialog=AlertDialog.Builder(this).setTitle("正在使用计费网络")
+            .setMessage("直播可能消耗较多移动数据，是否继续播放？本次会话内不重复提示。")
+            .setPositiveButton("继续播放"){_,_->agreed=true;answer(true)}
+            .setNegativeButton("取消",null).create()
+        meteredPrompt=dialog
+        dialog.setOnDismissListener{if(meteredPrompt===dialog)meteredPrompt=null;if(!agreed)answer(false)}
+        dialog.show()
     }
     private fun decoderMenu(){
         val modes=DecoderMode.entries
@@ -1084,6 +1114,7 @@ class MainActivity:ComponentActivity(){
         }
         override fun playing(player:ExoPlayer,playing:Boolean){if(playing&&player.videoFormat!=null)startVoiceProbe(player)}
         override fun decoderSuggested(room:Room,mode:DecoderMode){offerDecoderRetry(room,mode)}
+        override fun confirmMetered(room:Room,answer:(Boolean)->Unit){this@MainActivity.confirmMetered(answer)}
         override fun message(message:String){if(!isDestroyed&&::status.isInitialized)status.text=message.replace(Regex("https?://\\S+"),"[链接]").take(200)}
     }
     private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=selectedTab==0&&!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
@@ -1126,17 +1157,19 @@ class MainActivity:ComponentActivity(){
         if(selectedTab==1)discoveryController?.show()
         if(selectedTab==2)favoritesController.show()
         if(selectedTab==3)showSettings()
+        playback.startMonitoring()
         playback.resume(!AudioService.active&&!isInPictureInPictureMode)
         chatController.restoreChatIfReady()
     }
     override fun onStop(){
         super.onStop();activityStarted=false;discoveryController?.hide();favoritesController.cancelRefresh()
         chatController.suspendChat(playback.shouldRestore()&&!AudioService.active&&!isFinishing)
+        playback.stopMonitoring();meteredPrompt?.dismiss()
         if(isInPictureInPictureMode)return
         ++inputRequest;shortTask?.cancel(true)
         val resume=playback.suspend(!AudioService.active&&!isFinishing)
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }

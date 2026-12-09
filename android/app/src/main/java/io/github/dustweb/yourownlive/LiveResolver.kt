@@ -81,11 +81,11 @@ object LiveResolver {
             Platform.DIRECT->Unit
         }
     }
-    fun resolve(r:Room,forceAvc:Boolean=false,forceFresh:Boolean=false):Resolved=when(r.platform){
+    fun resolve(r:Room,forceAvc:Boolean=false,forceFresh:Boolean=false,quality:QualityPreference=QualityPreference.HIGHEST):Resolved=when(r.platform){
         Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true),enhancedFlv=!forceAvc&&hevcFlvEnabled()&&r.id.toHttpUrl().encodedPath.endsWith(".flv",true))))
-        Platform.BILIBILI->bili(r,forceAvc,forceFresh)
+        Platform.BILIBILI->bili(r,forceAvc,forceFresh,quality)
         Platform.HUYA->huya(r,forceAvc||forceFresh)
-        Platform.DOUYU->douyu(r,forceAvc||forceFresh)
+        Platform.DOUYU->douyu(r,forceAvc||forceFresh,quality)
         Platform.DOUYIN->douyin(r,forceAvc,forceFresh)
         Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r)
     }
@@ -98,7 +98,7 @@ object LiveResolver {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any{!it.isEncoder&&it.isHardwareAccelerated&&it.supportedTypes.any{type->type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC,true)}}
     }.getOrDefault(false)}
     private fun hasHevcDecoder()=hevcHardware
-    private fun bili(r:Room,forceAvc:Boolean,forceFresh:Boolean):Resolved{
+    private fun bili(r:Room,forceAvc:Boolean,forceFresh:Boolean,quality:QualityPreference):Resolved{
         val ref=r.page()
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
         val data=biliRoomInfo(r,forceAvc||forceFresh)
@@ -108,7 +108,7 @@ object LiveResolver {
         val key=biliKey(ref)
         var selected:JSONObject?=null
         var message="B站未返回直播流"
-        for(qn in listOf("10000","400","150")){
+        for(qn in PlaybackPolicy.biliQualities(quality)){
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             val query=wbiQuery(params+("qn" to qn),key)
             val response=runCatching{json("https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?"+query,ref)}.getOrNull()?:continue
@@ -228,7 +228,7 @@ object LiveResolver {
         val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
         return if(valid(url))Stream(url,"画质 "+data.optString("rate")+" · "+data.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),mapOf("Referer" to "https://www.douyu.com/"+rid,"User-Agent" to UA))else null
     }
-    private fun douyu(r:Room,fresh:Boolean):Resolved{
+    private fun douyu(r:Room,fresh:Boolean,quality:QualityPreference):Resolved{
         val info=runCatching{douyuInfo(r,fresh)}.getOrNull()
         val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString()?:r.id
         if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
@@ -237,8 +237,20 @@ object LiveResolver {
         val initial=douyuPlay(rid,signed,"0","")
         val alternatives=DeferredLines.douyu(initial)
         val title=info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播"
+        // Fetch one selected advertised quality if the user requested it.
+        // Unknown rate IDs are not assumed to represent a measured bitrate.
+        val primary=douyuStream(rid,initial)
+        if(quality!=QualityPreference.HIGHEST){
+            val choices=alternatives.filter{it.cdn.isBlank()&&PlaybackPolicy.qualityRank(it.label)!=null}
+            val best=PlaybackPolicy.selectLabelIndex(listOf(primary?.label?:"原画")+choices.map{it.label},quality)
+            if(best>0){
+                val line=choices[best-1]
+                val preferred=runCatching{douyuStream(rid,douyuPlay(rid,signed,line.rate,line.cdn,true))}.getOrNull()
+                if(preferred!=null)return Resolved(title,listOf(preferred.copy(deferredLine=line))+listOfNotNull(primary).filter{it.url!=preferred.url},deferred=alternatives)
+            }
+        }
         // Happy path: do not wait for optional CDN or quality requests.
-        douyuStream(rid,initial)?.let{return Resolved(title,listOf(it),deferred=alternatives)}
+        primary?.let{return Resolved(title,listOf(it),deferred=alternatives)}
         // If the primary is unusable, bounded alternatives are still tried.
         for(line in alternatives.take(2)){
             if(Thread.currentThread().isInterrupted)throw InterruptedException()

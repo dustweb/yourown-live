@@ -28,3 +28,6 @@
 -keep enum io.github.dustweb.yourownlive.VideoAspectMode { *; }
 
 -keep enum io.github.dustweb.yourownlive.DecoderMode { *; }
+
+-keep enum io.github.dustweb.yourownlive.QualityPreference { *; }
+-keep enum io.github.dustweb.yourownlive.CellularGuardMode { *; }

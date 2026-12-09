@@ -32,6 +32,24 @@ internal class DecoderRecovery{
     fun rendered(){consecutive=0}
     fun reset(){consecutive=0;suggested=false}
 }
+enum class QualityPreference(val label:String){
+    HIGHEST("最高画质"),BALANCED("高清优先"),DATA_SAVER("省流优先");
+    companion object{fun fromName(value:String?)=entries.firstOrNull{it.name==value}?:HIGHEST}
+}
+enum class CellularGuardMode(val label:String){
+    OFF("关闭"),AUTO_SAVER("自动省流"),ASK("播放前提示");
+    companion object{fun fromName(value:String?)=entries.firstOrNull{it.name==value}?:OFF}
+}
+internal class ReconnectBackoff{
+    private var count=0
+    val attempts:Int get()=count
+    fun nextDelay(live:Boolean?=null):Long?{
+        if(live==false||count>=3)return null
+        return 3000L shl count++
+    }
+    fun reset(){count=0}
+}
+internal class RoomOfflineException:IllegalStateException("主播已下播")
 enum class ResumeAction{NONE,REUSE_LINE,RESOLVE_ROOM}
 data class ResumeSnapshot(val shouldResume:Boolean,val stoppedAtMs:Long){
     fun action(nowMs:Long,hasLine:Boolean):ResumeAction{
@@ -40,6 +58,39 @@ data class ResumeSnapshot(val shouldResume:Boolean,val stoppedAtMs:Long){
     }
 }
 object PlaybackPolicy{
+    fun effectiveQuality(pref:QualityPreference,metered:Boolean,guard:CellularGuardMode)=
+        if(metered&&guard==CellularGuardMode.AUTO_SAVER)QualityPreference.DATA_SAVER else pref
+    /** A rank is evidence from a provider label, not measured bitrate.
+     * Unknown labels use the resolver's original descending quality order. */
+    internal fun qualityRank(label:String):Int?{
+        val s=label.substringBefore(" · ").trim().lowercase(java.util.Locale.ROOT)
+        if(s.contains("原画")||s.contains("最高")||s=="origin"||s=="original"||s=="画质 0")return 5
+        if(s.contains("蓝光")||s.contains("4k")||s.contains("2160")||s.contains("2k"))return 4
+        if(s.contains("超清")||s.contains("1080")||s=="uhd"||s=="full_hd")return 3
+        if(s.contains("高清")||s.contains("720")||s=="hd")return 2
+        if(s.contains("标清")||s.contains("480")||s=="sd")return 1
+        if(s.contains("流畅")||s.contains("省流")||s.contains("360")||s.contains("低清")||s=="ld")return 0
+        val q=Regex("^画质\\s+(\\d+)$").matchEntire(s)?.groupValues?.get(1)?.toIntOrNull()
+        return when(q){10000->5;400->4;250->3;150->2;80->1;else->null}
+    }
+    internal fun selectLabelIndex(labels:List<String>,pref:QualityPreference):Int{
+        if(labels.isEmpty())return -1
+        val ranked=labels.mapIndexedNotNull{i,s->qualityRank(s)?.let{i to it}}
+        if(ranked.isEmpty())return when(pref){QualityPreference.HIGHEST->0;QualityPreference.BALANCED->(labels.size-1)/2;QualityPreference.DATA_SAVER->labels.lastIndex}
+        val target=when(pref){
+            QualityPreference.HIGHEST->ranked.maxOf{it.second}
+            QualityPreference.DATA_SAVER->ranked.minOf{it.second}
+            QualityPreference.BALANCED->ranked.map{it.second}.distinct().minWithOrNull(compareBy<Int>{kotlin.math.abs(it-2)}.thenByDescending{it})?:2
+        }
+        return ranked.first{it.second==target}.first
+    }
+    fun selectStreamIndex(streams:List<Stream>,pref:QualityPreference,metered:Boolean,cellularGuard:CellularGuardMode)=
+        selectLabelIndex(streams.map{it.label},effectiveQuality(pref,metered,cellularGuard))
+    internal fun biliQualities(pref:QualityPreference)=when(pref){
+        QualityPreference.HIGHEST->listOf("10000","400","150")
+        QualityPreference.BALANCED->listOf("150","80","250","400","10000")
+        QualityPreference.DATA_SAVER->listOf("80","150","250","400","10000")
+    }
     fun canReuse(oldProfile:BufferProfile?,newProfile:BufferProfile,oldEnhanced:Boolean?,newEnhanced:Boolean)=
         oldProfile==newProfile&&oldEnhanced==newEnhanced
     fun canReuseDecoder(oldMode:DecoderMode?,newMode:DecoderMode)=oldMode==newMode
