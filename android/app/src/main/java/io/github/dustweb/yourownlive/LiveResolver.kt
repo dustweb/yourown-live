@@ -54,9 +54,31 @@ object LiveResolver {
         }
     }
     internal fun json(url:String,ref:String,ua:String=UA)=JSONObject(get(url,ref,ua))
+    /** Discovery has an explicit per-request timeout; playback keeps api5. */
+    internal fun discoveryRequest(url:String,ref:String):Request{
+        val origin=ref.toHttpUrlOrNull()?.let{u->"https://"+u.host}?.takeIf{
+            it in setOf("https://search.bilibili.com","https://www.bilibili.com","https://live.bilibili.com","https://www.douyin.com","https://live.douyin.com")
+        }
+        return Request.Builder().url(url).header("Referer",ref).header("User-Agent",UA)
+            .header("Accept","application/json, text/plain, */*").header("Accept-Language","zh-CN,zh;q=0.9")
+            .apply{origin?.let{header("Origin",it)}}.build()
+    }
+    internal fun discoveryJson(url:String,ref:String):JSONObject{
+        val request=discoveryRequest(url,ref)
+        return api12.scopedCall(request).execute().use{
+            if(!it.isSuccessful)throw Discovery.httpFailure(request.url.host,it.code)
+            val text=readText(it)
+            JSONObject(text)
+        }
+    }
     private fun items(a:JSONArray?)=(0 until minOf(a?.length()?:0,200)).mapNotNull{a?.optJSONObject(it)}
-    internal fun biliKey(ref:String):String=signatureCache.load("wbi",20*60_000L,accept={it.length>=64}){
-        val nav=runCatching{json("https://api.bilibili.com/x/web-interface/nav",ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
+    internal fun biliKey(ref:String,discovery:Boolean=false):String=signatureCache.load("wbi",20*60_000L,accept={it.length>=64}){
+        val url="https://api.bilibili.com/x/web-interface/nav"
+        val nav=if(discovery){
+            val response=discoveryJson(url,ref)
+            Discovery.requireBiliCode(response)
+            response.optJSONObject("data")?.optJSONObject("wbi_img")
+        }else runCatching{json(url,ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
         listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
     }
     internal fun biliRoomInfo(r:Room,refresh:Boolean=false):JSONObject=roomCache.load("bili:"+r.id,5000,refresh){

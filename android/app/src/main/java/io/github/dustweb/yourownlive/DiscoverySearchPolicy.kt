@@ -4,9 +4,33 @@ import java.util.Locale
 
 /** Pure ordering and bounded per-keyword paging state. All mutations occur
  * on the UI thread; late worker completions are rejected by the controller. */
+internal data class DiscoveryArea(val name:String,val parent:String,val id:String)
 internal object DiscoverySearchPolicy{
     const val MAX_PER_PLATFORM=200
     const val MAX_HISTORY=12
+    fun matchArea(areas:List<DiscoveryArea>,section:DiscoverySection):DiscoveryArea?{
+        val names=when(section){
+            DiscoverySection.LOL->listOf("英雄联盟")
+            DiscoverySection.HONOR->listOf("王者荣耀")
+            DiscoverySection.DOTA->listOf("DOTA2","DOTA 2")
+            DiscoverySection.CS->listOf("CS2","反恐精英2","反恐精英：全球攻势")
+            DiscoverySection.VALORANT->listOf("无畏契约")
+            DiscoverySection.SINGLE->listOf("单机游戏","主机单机","单机")
+            DiscoverySection.ENTERTAINMENT->listOf("颜值","娱乐")
+            DiscoverySection.HOT->emptyList()
+        }
+        for(name in names){
+            val found=areas.filter{it.name.equals(name,true)}
+            if(found.size==1)return found.single()
+        }
+        return null
+    }
+    fun directCandidates(query:String,platforms:List<Platform>):List<Room>{
+        if(!query.matches(Regex("[0-9]{1,64}"))||query.all{it=='0'})return emptyList()
+        return listOf(Platform.BILIBILI,Platform.DOUYIN,Platform.DOUYU,Platform.HUYA)
+            .filter{it in platforms}.mapNotNull{RoomInput.directSearch(query,it)}
+    }
+    fun visible(rooms:List<DiscoverRoom>,liveOnly:Boolean)=if(liveOnly)rooms.filter{it.live}else rooms
     fun historyTerm(value:String):String?{
         val q=value.trim()
         // Do not store copied share URLs, tokens, aliases with secrets or
@@ -75,6 +99,7 @@ internal class DiscoverySearchCache{
         val s=page(p)
         s.pending=false;s.attempted=true;s.more=false;s.failure=hint
     }
+    fun resetPlatform(p:Platform,retain:Boolean=true){val old=page(p);pages[p]=Page(rooms=if(retain)old.rooms else emptyList())}
     fun cancel(){pages.values.forEach{it.pending=false}}
     fun count(p:Platform):Int?=pages[p]?.takeIf{it.attempted||it.rooms.isNotEmpty()}?.rooms?.size
     fun rooms(platforms:List<Platform>)=platforms.flatMap{page(it).rooms}

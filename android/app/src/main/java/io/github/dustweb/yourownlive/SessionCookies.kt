@@ -29,14 +29,19 @@ object SessionCookies {
     private val douyu=setOf("acf_auth","dy_auth","acf_uid","dy_did","acf_did","acf_username","acf_ltkid")
     private val huya=setOf("yyuid","udb_uid","username")
     private val douyin=setOf("sessionid","sessionid_ss","sid_tt","uid_tt","ttwid","odin_tt")
+    private val douyinSearch=douyin+setOf("msToken","passport_csrf_token")
+    internal fun allowedDouyinSearchCookies(raw:String)=filterCookies(raw,douyinSearch)
+    internal fun hasDouyinVisitor():Boolean=enabled&&(read("https://live.douyin.com/",douyin)["ttwid"]!=null||read("https://www.douyin.com/aweme/v1/web/live/search/",douyinSearch)["ttwid"]!=null)
     private val xhs=setOf("web_session")
     internal fun authenticatedXhsSession(value:String?):Boolean=value.orEmpty().trim().let{it.length in 24..8192&&!it.startsWith("0300")&&!it.contains('\r')&&!it.contains('\n')}
-    private fun read(url:String,allow:Set<String>):Map<String,String>{
-        return runCatching{CookieManager.getInstance().getCookie(url).orEmpty().split(';').mapNotNull{
+    internal fun filterCookies(raw:String,allow:Set<String>):Map<String,String>{
+        return raw.split(';').mapNotNull{
             val part=it.trim();val at=part.indexOf('=')
             if(at<=0)null else part.substring(0,at).takeIf{key->key in allow}?.let{key->key to part.substring(at+1)}
-        }.filter{(_,v)->v.isNotBlank()&&v.length<=8192&&!v.contains('\r')&&!v.contains('\n')}.toMap()}.getOrDefault(emptyMap())
+        }.filter{(_,v)->v.isNotBlank()&&v.length<=8192&&!v.contains('\r')&&!v.contains('\n')&&v.none{it.code<32||it.code==127}}.toMap()
     }
+    private fun read(url:String,allow:Set<String>):Map<String,String> =
+        runCatching{filterCookies(CookieManager.getInstance().getCookie(url).orEmpty(),allow)}.getOrDefault(emptyMap())
     private fun localLogin(platform:Platform):Boolean=when(platform){
         Platform.BILIBILI->read("https://api.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true||read("https://live.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true
         Platform.HUYA->read("https://www.huya.com/",huya).keys.any{it in setOf("yyuid","udb_uid")}
@@ -64,7 +69,7 @@ object SessionCookies {
             host=="www.douyu.com"&&listOf("/lapi/","/japi/","/betard/","/swf_api/").any{path.startsWith(it)}->douyu
             host=="mp.huya.com"&&path=="/cache.php"->huya
             host=="live.douyin.com"&&path.startsWith("/webcast/")->douyin
-            host=="www.douyin.com"&&path=="/aweme/v1/web/live/search/"->douyin
+            host=="www.douyin.com"&&path=="/aweme/v1/web/live/search/"->douyinSearch
             host=="www.xiaohongshu.com"&&(path.startsWith("/livestream/")||path.startsWith("/hina/livestream/"))->xhs
             else->emptySet()
         }
