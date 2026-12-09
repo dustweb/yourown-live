@@ -288,10 +288,7 @@ internal class PlayerController(
         val room=current?:return
         when(snapshot.action(SystemClock.elapsedRealtime(),result?.streams?.getOrNull(index)!=null)){
             ResumeAction.NONE->Unit
-            ResumeAction.REUSE_LINE->{
-                val deferred=result?.streams?.getOrNull(index)?.deferredLine
-                if(deferred!=null){autoResumeAllowed=true;loadDeferred(deferred,true)}else play(index)
-            }
+            ResumeAction.REUSE_LINE->play(index)
             ResumeAction.RESOLVE_ROOM->{refreshAttempts=0;open(room,true)}
         }
     }

@@ -85,7 +85,7 @@ internal class DiscoveryController(
             val cover=ImageView(activity)
             frame.addView(cover,FrameLayout.LayoutParams(-1,-1))
             val shade=View(activity).apply{
-                background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0x80000000.toInt(),0x00000000))
+                background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(MobileUi.coverScrim,Color.TRANSPARENT))
                 isClickable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             frame.addView(shade,FrameLayout.LayoutParams(-1,dp(52),Gravity.TOP))
@@ -93,11 +93,11 @@ internal class DiscoveryController(
             frame.addView(badge,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(7),dp(7),0,0)})
             // A 44dp hit target, with a 30dp visual pill in the middle.
             val action=ui.iconButton(R.drawable.ic_nav_favorite,"收藏直播间",Color.WHITE,Color.TRANSPARENT){}
-            val pill=GradientDrawable().apply{setColor(0xcf101318.toInt());cornerRadius=dp(15).toFloat()}
+            val pill=GradientDrawable().apply{setColor(MobileUi.coverBookmark);cornerRadius=dp(15).toFloat()}
             action.background=android.graphics.drawable.InsetDrawable(pill,dp(7))
             action.setPadding(dp(13),dp(13),dp(13),dp(13))
             frame.addView(action,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.END).apply{setMargins(0,dp(2),dp(2),0)})
-            val webMark=ui.label("官方网页  ›",11f,MobileUi.accent,true).apply{setPadding(dp(8),dp(5),dp(8),dp(5));background=ui.shape(0xe6101318.toInt(),8)}
+            val webMark=ui.label("官方网页  ›",11f,MobileUi.videoAccent,true).apply{setPadding(dp(8),dp(5),dp(8),dp(5));background=ui.shape(MobileUi.coverBadge,8)}
             frame.addView(webMark,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,dp(7),dp(7))})
             v.addView(frame,LinearLayout.LayoutParams(-1,-2))
             val content=ui.column().apply{setPadding(dp(9),dp(8),dp(9),dp(9))}
@@ -108,7 +108,7 @@ internal class DiscoveryController(
         }
         private fun bindFavorite(h:Holder,tile:Tile){
             h.action.setImageResource(if(tile.saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite)
-            h.action.setColorFilter(if(tile.saved)MobileUi.videoAccent else Color.WHITE)
+            h.action.setColorFilter(if(tile.saved)MobileUi.videoAccent else MobileUi.videoText)
             h.action.contentDescription=if(tile.saved)"取消收藏" else "收藏直播间"
         }
         override fun onBindViewHolder(h:Holder,position:Int){
@@ -121,7 +121,7 @@ internal class DiscoveryController(
             h.title.background=if(placeholder)ui.shape(MobileUi.raised,7)else null
             h.subtitle.background=if(placeholder)ui.shape(MobileUi.raised,7)else null
             h.badge.text=tile.platform.label
-            h.badge.background=badgeStates[tile.platform]?.newDrawable()?.mutate()?:ui.shape(0xe6101318.toInt(),8).also{it.constantState?.let{state->badgeStates[tile.platform]=state}}
+            h.badge.background=badgeStates[tile.platform]?.newDrawable()?.mutate()?:ui.shape(MobileUi.coverBadge,8).also{it.constantState?.let{state->badgeStates[tile.platform]=state}}
             h.badge.setTextColor(MobileUi.coverPlatformColor(tile.platform))
             bindFavorite(h,tile)
             h.action.setOnClickListener{h.tile?.room?.room?.let(onToggle)}

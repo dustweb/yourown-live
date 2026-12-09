@@ -320,7 +320,7 @@ class MainActivity:ComponentActivity(){
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
         video=PlayerView(this).apply{useController=false;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
-        idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,if(MobileUi.dark)intArrayOf(0xff202e35.toInt(),MobileUi.surface,0xff11171e.toInt())else intArrayOf(0xffd7efe8.toInt(),MobileUi.surface,MobileUi.raised));setPadding(dp(16),dp(12),dp(16),dp(12))}
+        idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,MobileUi.idleColors);setPadding(dp(16),dp(12),dp(16),dp(12))}
         val symbol=ui.icon(R.drawable.ic_nav_live,MobileUi.accent)
         idleStage.addView(symbol,LinearLayout.LayoutParams(dp(48),dp(42)))
         idleStage.addView(ui.gap(10))
@@ -461,7 +461,7 @@ class MainActivity:ComponentActivity(){
         entryFeedback.text=""
         val d=Dialog(this)
         entryDialog=d
-        d.setContentView(top)
+        d.setContentView(ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(top,FrameLayout.LayoutParams(-1,-2))})
         d.setOnDismissListener{
             (top.parent as? ViewGroup)?.removeView(top)
             if(entryDialog===d){entryDialog=null;++inputRequest;shortTask?.cancel(true)}
@@ -477,35 +477,35 @@ class MainActivity:ComponentActivity(){
     }
     private fun buildPlayerOverlay(){
         overlayTop=row().apply{
-            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xc9000000.toInt(),0x00000000))
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(MobileUi.videoTopScrim,Color.TRANSPARENT))
             setPadding(dp(6),dp(4),dp(6),dp(10));visibility=View.GONE
         }
-        overlayTop.addView(ui.iconButton(R.drawable.ic_back,"返回",Color.WHITE,MobileUi.videoControl){if(wide)rotate()else selectTab(1)},LinearLayout.LayoutParams(dp(44),dp(44)))
+        overlayTop.addView(ui.iconButton(R.drawable.ic_back,"返回",MobileUi.videoText,MobileUi.videoControl){if(wide)rotate()else selectTab(1)},LinearLayout.LayoutParams(dp(44),dp(44)))
         overlayTitle=ui.label("",13f,Color.WHITE,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
         val heading=column().apply{addView(overlayTitle);addView(ui.gap(3))}
-        overlayDetails=ui.label("",11f,0xffdce3e8.toInt()).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
+        overlayDetails=ui.label("",11f,MobileUi.videoMuted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
         heading.addView(overlayDetails)
         overlayTop.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
-        overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏",Color.WHITE,MobileUi.videoControl){current?.let{toggleFavorite(it)}}
+        overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏",MobileUi.videoText,MobileUi.videoControl){current?.let{toggleFavorite(it)}}
         overlayTop.addView(overlayFavorite,LinearLayout.LayoutParams(dp(44),dp(44)))
         playerFrame.addView(overlayTop,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
         overlayBottom=row().apply{
-            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,intArrayOf(0xe0000000.toInt(),0x00000000))
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,intArrayOf(MobileUi.videoBottomScrim,Color.TRANSPARENT))
             setPadding(dp(8),dp(10),dp(8),dp(5));visibility=View.GONE
         }
-        overlayPlay=ui.iconButton(R.drawable.ic_play,"播放 / 暂停",Color.WHITE,MobileUi.videoControl){player?.let{if(it.playWhenReady)it.pause()else it.play()};showOverlay()}
+        overlayPlay=ui.iconButton(R.drawable.ic_play,"播放 / 暂停",MobileUi.videoText,MobileUi.videoControl){player?.let{if(it.playWhenReady)it.pause()else it.play()};showOverlay()}
         overlayBottom.addView(overlayPlay,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayMute=ui.iconButton(R.drawable.ic_volume,"静音 / 恢复",Color.WHITE,MobileUi.videoControl){toggleMute();showOverlay()}
+        overlayMute=ui.iconButton(R.drawable.ic_volume,"静音 / 恢复",MobileUi.videoText,MobileUi.videoControl){toggleMute();showOverlay()}
         overlayBottom.addView(overlayMute,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
         overlayBottom.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
-        overlayChat=ui.iconButton(R.drawable.ic_chat,"弹幕",Color.WHITE,MobileUi.videoControl){toggleChat();showOverlay()}
+        overlayChat=ui.iconButton(R.drawable.ic_chat,"弹幕",MobileUi.videoText,MobileUi.videoControl){toggleChat();showOverlay()}
         overlayBottom.addView(overlayChat,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路",Color.WHITE,MobileUi.videoControl){choose()}
+        overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路",MobileUi.videoText,MobileUi.videoControl){choose()}
         overlayBottom.addView(overlayQuality,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
-        overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏",Color.WHITE,MobileUi.videoControl){rotate()}
+        overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏",MobileUi.videoText,MobileUi.videoControl){rotate()}
         overlayBottom.addView(overlayFull,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
         playerFrame.addView(overlayBottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        overlayLock=ui.iconButton(R.drawable.ic_unlock,"锁定全屏",Color.WHITE,MobileUi.videoControl){togglePlayerLock()}.apply{visibility=View.GONE}
+        overlayLock=ui.iconButton(R.drawable.ic_unlock,"锁定全屏",MobileUi.videoText,MobileUi.videoControl){togglePlayerLock()}.apply{visibility=View.GONE}
         playerFrame.addView(overlayLock,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER_VERTICAL or Gravity.START).apply{marginStart=dp(12)})
     }
     private fun updateOverlay(){
@@ -519,12 +519,12 @@ class MainActivity:ComponentActivity(){
         overlayDetails.text=listOf(clock,quality,protocol).filter{it.isNotBlank()}.joinToString(" · ")
         overlayLock.setImageResource(if(playerLocked)R.drawable.ic_lock else R.drawable.ic_unlock)
         overlayLock.contentDescription=if(playerLocked)"解除全屏锁定" else "锁定全屏"
-        overlayLock.setColorFilter(if(playerLocked)MobileUi.videoAccent else Color.WHITE)
+        overlayLock.setColorFilter(if(playerLocked)MobileUi.videoAccent else MobileUi.videoText)
         overlayPlay.setImageResource(if(p?.playWhenReady==true)R.drawable.ic_pause else R.drawable.ic_play)
         overlayMute.setImageResource(if(playerVolume<=0.001f)R.drawable.ic_muted else R.drawable.ic_volume)
         overlayFull.setImageResource(if(wide)R.drawable.ic_collapse else R.drawable.ic_expand)
         overlayFull.contentDescription=if(wide)"退出全屏" else "全屏"
-        overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else Color.WHITE)
+        overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else MobileUi.videoText)
         overlayQuality.isEnabled=result!=null
         overlayQuality.alpha=if(result!=null)1f else 0.4f
         updateFavoriteAction()
@@ -575,14 +575,14 @@ class MainActivity:ComponentActivity(){
     }
     private fun buildGestureHud(){
         gestureHud=column().apply{
-            gravity=Gravity.CENTER;background=ui.shape(0xe6202630.toInt(),18)
+            gravity=Gravity.CENTER;background=ui.shape(MobileUi.hudBackground,18)
             setPadding(dp(18),dp(14),dp(18),dp(14));visibility=View.GONE
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        hudLabel=ui.label("",13f,MobileUi.muted,true);gestureHud.addView(hudLabel);gestureHud.addView(ui.gap(6))
-        hudValue=ui.label("",24f,Color.WHITE,true);gestureHud.addView(hudValue);gestureHud.addView(ui.gap(10))
+        hudLabel=ui.label("",13f,MobileUi.videoMuted,true);gestureHud.addView(hudLabel);gestureHud.addView(ui.gap(6))
+        hudValue=ui.label("",24f,MobileUi.videoText,true);gestureHud.addView(hudValue);gestureHud.addView(ui.gap(10))
         hudProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
-            max=100;progressTintList=ColorStateList.valueOf(MobileUi.accent)
+            max=100;progressTintList=ColorStateList.valueOf(MobileUi.videoAccent)
         }
         gestureHud.addView(hudProgress,LinearLayout.LayoutParams(dp(112),dp(5)))
         playerFrame.addView(gestureHud,FrameLayout.LayoutParams(dp(164),-2,Gravity.CENTER))
@@ -649,7 +649,7 @@ class MainActivity:ComponentActivity(){
         val saved=current?.let{favoritesController.contains(it)}==true
         val id=if(saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite
         ui.updateAction(favoriteAction,id,if(saved)"已收藏" else "收藏",if(saved)MobileUi.accent else MobileUi.text)
-        overlayFavorite.setImageResource(id);overlayFavorite.setColorFilter(if(saved)MobileUi.videoAccent else Color.WHITE)
+        overlayFavorite.setImageResource(id);overlayFavorite.setColorFilter(if(saved)MobileUi.videoAccent else MobileUi.videoText)
         overlayFavorite.contentDescription=if(saved)"取消收藏" else "收藏直播间"
     }
     private fun rememberRoom(room:Room,title:String){
@@ -846,6 +846,7 @@ class MainActivity:ComponentActivity(){
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
+        if(ThemeSettings.mode(this)==ThemeMode.SYSTEM&&ThemeMode.SYSTEM.dark(newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)!=MobileUi.dark){recreate();return}
         discoveryController?.onWidthChanged()
         if(!isInPictureInPictureMode){wide=explicitFullscreen||autoFullscreen(newConfig);if(wide&&selectedTab!=0){selectTab(0);return}}
         applyPageLayout()
@@ -966,7 +967,7 @@ class MainActivity:ComponentActivity(){
             ensureWatchPage();chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(pending)
         }
     }
-    private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else Color.WHITE)}
+    private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else MobileUi.videoText)}
     private fun loadDanmakuOptions():DanmakuOptions{
         val prefs=getPreferences(MODE_PRIVATE)
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
@@ -1088,7 +1089,7 @@ class MainActivity:ComponentActivity(){
                 row.addView(ui.label("登录 ›",12f,MobileUi.accent));row.setOnClickListener{close();openOfficial(p,"")};row.isFocusable=true
                 body.addView(row);body.addView(ui.gap(5))
             }
-            val native=Switch(this).apply{text="实验：第一方取流登录态";isChecked=SessionCookies.enabled}
+            val native=ui.styleSwitch(Switch(this).apply{text="实验：第一方取流登录态";isChecked=SessionCookies.enabled})
             native.setOnCheckedChangeListener{_,checked->
                 SessionCookies.enabled=checked;LiveResolver.clearSessionCookies()
                 getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",checked).apply()
@@ -1122,7 +1123,7 @@ class MainActivity:ComponentActivity(){
     }
     private fun danmakuSettings(){
         val fields=column().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
-        val scroll=CheckBox(this).apply{text="显示滚动弹幕";isChecked=danmakuOptions.scrolling}
+        val scroll=ui.styleCheck(CheckBox(this).apply{text="显示滚动弹幕";isChecked=danmakuOptions.scrolling})
         fields.addView(scroll)
         fun seek(name:String,min:Int,max:Int,value:Int):SeekBar{
             val caption=label(name+"："+value,14f)
@@ -1138,7 +1139,7 @@ class MainActivity:ComponentActivity(){
         val size=seek("字号",12,30,danmakuOptions.fontSp)
         val alpha=seek("不透明度",20,100,danmakuOptions.opacity)
         val area=seek("显示区域（%）",25,100,danmakuOptions.area)
-        val block=EditText(this).apply{hint="屏蔽关键词，逗号或换行分隔";setText(danmakuOptions.blocked);maxLines=4}
+        val block=ui.field(EditText(this).apply{hint="屏蔽关键词，逗号或换行分隔";setText(danmakuOptions.blocked);maxLines=4})
         fields.addView(block)
         AlertDialog.Builder(this).setTitle("弹幕设置").setView(fields).setPositiveButton("保存"){_,_->
             danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048))

@@ -53,7 +53,7 @@ internal class SettingsController(
             val col=ui.column()
             col.addView(ui.label(e.title,15f,MobileUi.text,true));col.addView(ui.gap(6));col.addView(ui.label(e.description,12f,MobileUi.muted))
             row.addView(col,LinearLayout.LayoutParams(0,-2,1f))
-            val control=Switch(page.context).apply{contentDescription=e.title;isChecked=e.checked()}
+            val control=ui.styleSwitch(Switch(page.context).apply{contentDescription=e.title;isChecked=e.checked()})
             control.setOnCheckedChangeListener{_,checked->if(!binding){e.change(checked);refresh()}}
             row.addView(control);toggles.add(control to e.checked)
             content.addView(row);content.addView(ui.gap(7))
