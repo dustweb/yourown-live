@@ -387,7 +387,7 @@ internal class DiscoveryController(
         directStrip.visibility=if(candidates.isEmpty())View.GONE else View.VISIBLE
         if(candidates.isNotEmpty()){
             directStrip.addView(ui.label("直达：",12f,MobileUi.muted))
-            candidates.forEach{r->ui.addWeight(directStrip,ui.button(r.platform.label,compact=true){onOpen(r)}.apply{contentDescription="直达 "+r.platform.label})}
+            candidates.forEach{r->ui.addWeight(directStrip,ui.button(r.platform.label,compact=true){onOpen(r)}.apply{contentDescription="直达 "+r.platform.label;setPadding(dp(4),dp(8),dp(4),dp(8))})}
         }
         tiles.clear()
         directRoom?.let{tiles.add(roomTile(DiscoverRoom(it,"",""),true))}

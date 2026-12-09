@@ -153,9 +153,9 @@ object Discovery {
             val cell=n.objectField("cell_room")?:live?.objectField("cell_room")
             val raw=live?.objectField("rawdata")?:cell?.objectField("rawdata")?:n.objectField("rawdata")
             val room=raw?.objectField("room")?:raw?:n.objectField("room")?:live?.objectField("room")?:cell?.objectField("room")?:live?:cell?:n
-            val owner=room.objectField("owner")?:room.objectField("author")?:live?.objectField("owner")?:live?.objectField("author")?:cell?.objectField("author")?:n.objectField("author")
+            val owner=room.objectField("owner")?:room.objectField("author")?:raw?.objectField("owner")?:raw?.objectField("author")?:live?.objectField("owner")?:live?.objectField("author")?:cell?.objectField("author")?:n.objectField("author")
             // Only public web_rid, never private id/id_str/user identifiers.
-            val id=listOf(room.firstText("web_rid"),owner?.firstText("web_rid").orEmpty(),live?.firstText("web_rid").orEmpty(),live?.objectField("author")?.firstText("web_rid").orEmpty(),cell?.firstText("web_rid").orEmpty(),n.firstText("web_rid")).firstOrNull{it.matches(Regex("[0-9]{1,100}"))&&it.any{c->c!='0'}}?:return@mapNotNull null
+            val id=listOf(room.firstText("web_rid"),raw?.firstText("web_rid").orEmpty(),owner?.firstText("web_rid").orEmpty(),live?.firstText("web_rid").orEmpty(),live?.objectField("author")?.firstText("web_rid").orEmpty(),cell?.firstText("web_rid").orEmpty(),n.firstText("web_rid")).firstOrNull{it.matches(Regex("[0-9]{1,100}"))&&it.any{c->c!='0'}}?:return@mapNotNull null
             val anchor=owner?.firstText("nickname","nick_name","name").orEmpty()
             val cover=room.objectField("cover")?.optJSONArray("url_list")?.optString(0).orEmpty().ifBlank{owner?.objectField("avatar_thumb")?.optJSONArray("url_list")?.optString(0).orEmpty()}
             val liveStatus=room.firstText("status","live_status")
@@ -315,7 +315,6 @@ object Discovery {
         val q=keyword.trim().take(80)
         val result=when(platform){
             Platform.BILIBILI->{
-                val ref="https://live.bilibili.com/"
                 if(q.isBlank())biliAreaRooms(page)
                 else{
                     val searchRef="https://search.bilibili.com/live?keyword="+LiveResolver.enc(q)

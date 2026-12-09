@@ -277,6 +277,16 @@ def search_smoke():
     if not search_input_matches("HistorySmoke"):
         raise AssertionError("History chip did not populate the search editor")
     tap("清除搜索", "content-desc")
+    enter_verified_search("987654321")
+    tap("搜索直播", "content-desc")
+    for platform in ("B站", "抖音", "斗鱼", "虎牙"):
+        await_node("直达 " + platform, "content-desc")
+    tap("仅看开播，已关闭", "content-desc")
+    await_node("仅看开播，已开启", "content-desc")
+    tap("仅看开播，已开启", "content-desc")
+    await_node("仅看开播，已关闭", "content-desc")
+    tap("清除搜索", "content-desc")
+    log("PASS numericDirectAndLocalLiveFilter")
     enter_verified_search("https://live.bilibili.com/h5/987654321")
     tap("搜索直播", "content-desc")
     require_text("直达直播间")
