@@ -2,7 +2,10 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+val smokeType = providers.gradleProperty("smokeBuildType").orElse("debug").get()
+require(smokeType in setOf("debug", "release", "minified"))
 android {
+    testBuildType = smokeType
     namespace = "io.github.dustweb.yourownlive"
     compileSdk = 35
     defaultConfig {
@@ -11,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 10008
         versionName = "1.0.0-rc09"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -18,9 +22,13 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
+        if (smokeType == "release") {
+            getByName("release").signingConfig = signingConfigs.getByName("debug")
+        }
         create("minified") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
+            if (smokeType == "minified") signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -40,6 +48,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.mozilla:rhino:1.7.15")
     implementation("org.brotli:dec:0.1.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
