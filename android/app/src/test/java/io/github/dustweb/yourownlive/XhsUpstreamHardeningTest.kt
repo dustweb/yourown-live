@@ -54,6 +54,30 @@ class XhsUpstreamHardeningTest{
         assertEquals(5,PlaybackPolicy.selectStreamIndex(m.streams,QualityPreference.HIGHEST,true,CellularGuardMode.AUTO_SAVER))
         assertEquals(4,PlaybackPolicy.selectStreamIndex(m.streams,QualityPreference.BALANCED,false,CellularGuardMode.OFF))
     }
+    @Test fun oldInFlightLoadCannotRepopulateAfterInvalidation(){
+        val cache=XhsMetadataCache{0L}
+        val ended=XiaohongshuResolver.Meta("ended","anchor","",false,false,emptyList(),null,terminal=true)
+        val live=ended.copy(title="live",live=true,terminal=false)
+        val started=java.util.concurrent.CountDownLatch(1)
+        val finish=java.util.concurrent.CountDownLatch(1)
+        val pool=java.util.concurrent.Executors.newSingleThreadExecutor()
+        try{
+            val old=pool.submit<XiaohongshuResolver.Meta>{
+                cache.load(id,"page",true){
+                    started.countDown()
+                    check(finish.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                    ended
+                }
+            }
+            assertTrue(started.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            cache.invalidate(id)
+            finish.countDown()
+            assertEquals(false,old.get(5,java.util.concurrent.TimeUnit.SECONDS).live)
+            assertEquals(true,cache.load(id,"page",true){live}.live)
+            // Same room ID with a newly shared signed page must bypass old metadata.
+            assertEquals("new",cache.load(id,"newPage",true){live.copy(title="new")}.title)
+        }finally{finish.countDown();pool.shutdownNow()}
+    }
     @Test fun endedCacheOnlyForStatusAndInvalidation(){
         var time=0L
         var calls=0

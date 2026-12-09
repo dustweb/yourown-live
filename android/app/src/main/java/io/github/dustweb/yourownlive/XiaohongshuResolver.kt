@@ -122,7 +122,7 @@ object XiaohongshuResolver {
         for(i in 0 until minOf(config?.length()?:0,30)){
             val item=config?.optJSONObject(i)?:continue
             val type=item.optString("quality_type","HD").trim().uppercase(java.util.Locale.ROOT).ifBlank{"HD"}
-            val label=item.optString("quality_type_name").trim().ifBlank{labels[type]?:type.take(24)}
+            val label=item.optString("quality_type_name").trim().take(32).ifBlank{labels[type]?:type.take(24)}
             val urls=ArrayList<String>()
             urls.add(item.optString("master_url"))
             val backup=item.optJSONArray("backup_urls")
@@ -172,7 +172,7 @@ object XiaohongshuResolver {
             val candidates=listOfNotNull(meta.fallback,
                 "https://live-source-play.xhscdn.com/live/"+room.id+".flv",
                 "https://live-source-play-hw.xhscdn.com/live/"+room.id+".flv")
-                .distinct().mapNotNull{stream(it,"原画")}.filter{!it.hls}
+                .distinct().mapNotNull{stream(it,"原画",5)}.filter{!it.hls}
             listOfNotNull(candidates.firstOrNull{!Thread.currentThread().isInterrupted&&probe(it)})
         }
         check(streams.isNotEmpty()){"小红书暂未返回可用直连流，请打开官方网页"}

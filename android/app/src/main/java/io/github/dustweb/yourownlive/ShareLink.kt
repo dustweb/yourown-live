@@ -35,8 +35,10 @@ object ShareLink {
         require(XhsLinks.isShort(initial.host)){"不是小红书分享短链"}
         var url=initial
         val seen=HashSet<String>()
+        val deadline=System.nanoTime()+12_000_000_000L
         repeat(8){
             NetworkScope.checkDeadline()
+            check(System.nanoTime()-deadline<0){"小红书短链跳转超时"}
             require(url.isHttps&&url.port==443&&url.username.isEmpty()&&url.password.isEmpty()&&(XhsLinks.isShort(url.host)||XhsLinks.isHost(url.host))){"小红书短链跳转地址不受支持"}
             check(seen.add(url.toString())){"小红书短链跳转循环，请重新复制直播链接"}
             val hop=fetch(url)
