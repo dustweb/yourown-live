@@ -134,6 +134,12 @@ class MobileUi(private val context:Context){
         d?.setTint(color);d?.setBounds(0,0,dp(19),dp(19))
         button.setCompoundDrawables(null,d,null,null)
     }
+    fun snackbar():TextView=label("",13f,MobileUi.text,true).apply{
+        maxLines=2;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_VERTICAL
+        background=shape(0xf22b3640.toInt(),14);elevation=dp(8).toFloat()
+        setPadding(dp(16),dp(12),dp(16),dp(12));visibility=View.GONE
+        accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     fun section(value:String,description:String?=null):LinearLayout=column().apply{
         addView(label(value,21f,text,true))
         description?.let{addView(gap(6));addView(label(it,12f,muted))}
