@@ -57,13 +57,6 @@ class MainActivity:ComponentActivity(){
     private var updateTask:Future<*>?=null
     private var pendingApk:File?=null
     private lateinit var playerFrame:FrameLayout
-    private lateinit var danmakuView:DanmakuView
-    private var danmakuOptions=DanmakuOptions()
-    private var aspectMode=VideoAspectMode.FIT
-    private lateinit var aspectAction:Button
-    private lateinit var timerAction:Button
-    private lateinit var overlayAspect:ImageButton
-    private lateinit var overlayTimer:Button
     private var discoveryController:DiscoveryController?=null
     private val ui=MobileUi(this)
     private var selectedTab=1
@@ -74,34 +67,10 @@ class MainActivity:ComponentActivity(){
     private lateinit var recentSection:LinearLayout
     private var recentRooms:List<RecentRoom> = emptyList()
     private lateinit var favoriteAction:Button
-    private lateinit var overlayFavorite:ImageButton
-    private lateinit var overlayTop:LinearLayout
-    private lateinit var overlayBottom:LinearLayout
-    private lateinit var overlayTitle:TextView
-    private lateinit var overlayPlay:ImageButton
-    private lateinit var overlayMute:ImageButton
-    private lateinit var overlayFull:ImageButton
-    private lateinit var overlayChat:ImageButton
-    private lateinit var overlayQuality:ImageButton
-    private var overlayVisible=false
-    private var overlayAnimationEpoch=0
-    private var playerLocked=false
-    private lateinit var overlayLock:ImageButton
-    private lateinit var overlayDetails:TextView
-    private lateinit var gestureHud:LinearLayout
-    private lateinit var hudLabel:TextView
-    private lateinit var hudValue:TextView
-    private lateinit var hudProgress:ProgressBar
-    private var gestureAxis=0
-    private val hideHud=Runnable{if(::gestureHud.isInitialized){
-        gestureHud.animate().cancel();gestureHud.animate().alpha(0f).setDuration(180L).withEndAction{gestureHud.visibility=View.GONE}.start()
-    }}
     private val hideNotice=Runnable{if(::notice.isInitialized){
         notice.animate().cancel();notice.animate().alpha(0f).setDuration(150L).withEndAction{notice.visibility=View.GONE}.start()
     }}
-    private val hideOverlay=Runnable{setOverlayVisible(false)}
     private var videoRatio=16f/9f
-    private var rememberedVolume=1f
     private lateinit var header:LinearLayout
     private lateinit var navBar:LinearLayout
     private lateinit var headerTitle:TextView
@@ -128,31 +97,19 @@ class MainActivity:ComponentActivity(){
     private val navItems=ArrayList<Triple<LinearLayout,ImageView,TextView>>()
     private val watchSpacing=ArrayList<View>()
     private val infoSpacing=ArrayList<View>()
-    private val chatHandler=Handler(Looper.getMainLooper())
-    private val chatInbox=ChatInbox()
-    private val chatFlushToken=Any()
-    private val chatHistory=ArrayDeque<String>()
-    private var chat:ChatSession?=null
-    @Volatile private var chatGeneration=0
-    @Volatile private var chatEnabled=false
-    private var chatResumeRoom:Room?=null
+    private val noticeHandler=Handler(Looper.getMainLooper())
     private var activityStarted=false
-    private lateinit var chatBox:LinearLayout
-    private lateinit var chatText:TextView
-    private lateinit var chatStatus:TextView
-    private lateinit var chatToggle:Button
-    private fun flushChat(ticket:Int){
-        if(ticket!=chatGeneration||!chatEnabled||isDestroyed)return
-        val messages=chatInbox.drain(ticket,24).filter{danmakuOptions.accepts(it.text)}
-        if(messages.isEmpty())return
-        messages.takeLast(8).forEach{m->
-            val text=m.text.replace('\n',' ')
-            chatHistory.addLast(if(m.user.isBlank())text else m.user+"："+text)
-            while(chatHistory.size>8)chatHistory.removeFirst()
-        }
-        chatText.text=chatHistory.joinToString("\n")
-        if(danmakuOptions.scrolling)messages.takeLast(6).forEach{danmakuView.enqueue(it.text.replace('\n',' '))}
+    private val chatController by lazy{
+        ChatController(this,ui,{current},{activityStarted},{selectedTab==0},{wide},
+            {::playback.isInitialized&&playback.shouldRestore()},{ensureWatchPage()},
+            {refreshSplitEmpty()},{on->playerOverlay.setChatEnabled(on)},
+            {settingsController?.refresh()},{message->status.text=message})
     }
+    private val chatEnabled get()=chatController.chatEnabled
+    private var chatResumeRoom:Room?
+        get()=chatController.chatResumeRoom
+        set(value){chatController.chatResumeRoom=value}
+    private val danmakuOptions get()=chatController.danmakuOptions
     private var inputRequest=0
     private var shortTask:Future<*>?=null
     private lateinit var controls:LinearLayout
@@ -180,7 +137,18 @@ class MainActivity:ComponentActivity(){
     private lateinit var status:TextView
     private lateinit var video:PlayerView
     private lateinit var lines:Button
-    private var playerVolume=1f
+    private val playerOverlay by lazy{
+        PlayerOverlayController(this,ui,{player},{result},{current},{index},{wide},{voiceOnly},
+            {selectedTab==0},{chatEnabled},{favoritesController.contains(it)},{toggleFavorite(it)},
+            {if(wide)rotate()else selectTab(1)},{rotate()},{chatController.toggleChat()},{choose()},
+            {sleepTimerMenu()},{settingsController?.refresh()},{showNotice(it)})
+    }
+    private val aspectMode get()=playerOverlay.aspectMode
+    private val playerVolume get()=playerOverlay.playerVolume
+    private val overlayVisible get()=playerOverlay.overlayVisible
+    private var playerLocked:Boolean
+        get()=playerOverlay.playerLocked
+        set(value){playerOverlay.playerLocked=value}
     private var voiceOnly=false
     private val voiceProbe=VoiceProbe()
     private var voiceDetection=1
@@ -225,8 +193,6 @@ class MainActivity:ComponentActivity(){
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
         LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
-        danmakuOptions=loadDanmakuOptions()
-        aspectMode=VideoAspectMode.fromName(getPreferences(MODE_PRIVATE).getString("videoAspectMode","FIT"))
         voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
         status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
         root=column().apply{setBackgroundColor(MobileUi.bg)}
@@ -294,7 +260,7 @@ class MainActivity:ComponentActivity(){
         val start=(savedInstanceState?.getInt("tab")?:getPreferences(MODE_PRIVATE).getInt("startTab",1)).coerceIn(0,3)
         backCallback=object:OnBackPressedCallback(false){
             override fun handleOnBackPressed(){
-                if(wide&&playerLocked){togglePlayerLock();return}
+                if(wide&&playerLocked){playerOverlay.togglePlayerLock();return}
                 if(wide){rotate();return}
                 if(selectedTab!=1){selectTab(1);return}
             }
@@ -331,7 +297,6 @@ class MainActivity:ComponentActivity(){
     private fun buildWatchPage(){
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
         video=PlayerView(this).apply{useController=false;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
-        applyAspectMode()
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
         idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,MobileUi.idleColors);setPadding(dp(16),dp(12),dp(16),dp(12))}
         val symbol=ui.icon(R.drawable.ic_nav_live,MobileUi.accent)
@@ -346,8 +311,7 @@ class MainActivity:ComponentActivity(){
         idleDiscover=ui.button("打开直播间",primary=true,compact=true){val r=current;if(r!=null)open(r)else{if(wide)rotate();showRoomEntry()}}
         idleStage.addView(idleDiscover)
         playerFrame.addView(idleStage,FrameLayout.LayoutParams(-1,-1))
-        danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
-        playerFrame.addView(danmakuView,FrameLayout.LayoutParams(-1,-1))
+        chatController.buildOverlay(playerFrame)
         voiceStage=column().apply{gravity=Gravity.CENTER;setBackgroundColor(MobileUi.surface);visibility=View.GONE;setPadding(dp(10),dp(5),dp(10),dp(5))}
         voiceStage.addView(ui.label("♫  语音直播",21f,MobileUi.accent,true))
         voiceStage.addView(ui.gap(6))
@@ -358,11 +322,8 @@ class MainActivity:ComponentActivity(){
         voiceStage.addView(voiceActions)
         voiceStage.addView(button("官方连麦舞台"){current?.let{browserRoom(it)}})
         playerFrame.addView(voiceStage,FrameLayout.LayoutParams(-1,-1))
-        buildPlayerOverlay()
-        buildGestureHud()
-        ViewCompat.setOnApplyWindowInsetsListener(playerFrame){_,insets->applyOverlayInsets(insets);insets}
+        playerOverlay.bind(playerFrame,video)
         watchPage.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()))
-        installGestures()
         playerInfo=ui.column().apply{setPadding(dp(2),dp(14),dp(2),dp(10))}
         playerTitle=ui.label("暂无播放",20f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
         playerMeta=ui.label("选择直播间开始观看",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
@@ -372,26 +333,17 @@ class MainActivity:ComponentActivity(){
         controls=row()
         lines=ui.textAction(R.drawable.ic_quality,"画质"){choose()}.apply{isEnabled=false}
         ui.addWeight(controls,lines,margin=0)
-        chatToggle=ui.textAction(R.drawable.ic_chat,"弹幕"){toggleChat()}
-        ui.addWeight(controls,chatToggle,margin=0)
+        ui.addWeight(controls,chatController.buildToggle(),margin=0)
         favoriteAction=ui.textAction(R.drawable.ic_nav_favorite,"收藏"){current?.let{toggleFavorite(it)}?:showRoomEntry()}
         ui.addWeight(controls,favoriteAction,margin=0)
         ui.addWeight(controls,ui.textAction(R.drawable.ic_more,"更多"){playerMore()},margin=0)
         playerInfo.addView(controls)
-        val localControls=row()
-        aspectAction=ui.button("画面："+aspectMode.label,compact=true){cycleAspectMode()}
-        timerAction=ui.button(SleepTimer.label(),compact=true){sleepTimerMenu()}
-        ui.addWeight(localControls,aspectAction);ui.addWeight(localControls,timerAction)
-        playerInfo.addView(localControls)
+        playerInfo.addView(playerOverlay.localControls())
         extraControls=row().apply{visibility=View.GONE}
         voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE}
         playerInfo.addView(extraControls)
         watchPage.addView(playerInfo);watchPage.addView(ui.gap(10).also{watchSpacing.add(it)})
-        chatBox=ui.card(12).apply{visibility=View.GONE}
-        chatBox.addView(ui.label("实时弹幕",16f,MobileUi.text,true));chatBox.addView(ui.gap(6))
-        chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.label("",13f,MobileUi.muted).apply{maxLines=8}
-        chatBox.addView(chatStatus);chatBox.addView(ui.gap(8));chatBox.addView(chatText)
-        watchPage.addView(chatBox)
+        watchPage.addView(chatController.buildCard())
         recentSection=column();watchPage.addView(recentSection)
     }
     private fun portraitVideoHeight():Int{
@@ -406,13 +358,13 @@ class MainActivity:ComponentActivity(){
         splitWatch=split
         fun detach(v:View){(v.parent as? ViewGroup)?.removeView(v)}
         val gap=watchSpacing.first()
-        listOf(playerFrame,playerInfo,gap,chatBox,recentSection).forEach(::detach)
+        listOf(playerFrame,playerInfo,gap,chatController.chatBox,recentSection).forEach(::detach)
         watchPage.removeAllViews()
         if(split){
             watchPage.orientation=LinearLayout.HORIZONTAL;watchPage.gravity=Gravity.TOP
             val left=column();val right=column()
             left.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()));left.addView(playerInfo)
-            right.addView(chatBox);right.addView(gap);right.addView(recentSection)
+            right.addView(chatController.chatBox);right.addView(gap);right.addView(recentSection)
             splitEmpty=ui.card(16).apply{
                 addView(ui.label("实时互动",18f,MobileUi.text,true));addView(ui.gap(8))
                 addView(ui.label("打开直播后可查看弹幕与最近观看。",13f,MobileUi.muted))
@@ -424,7 +376,7 @@ class MainActivity:ComponentActivity(){
             splitLeft=null;splitRight=null;splitEmpty=null
             watchPage.orientation=LinearLayout.VERTICAL
             watchPage.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()))
-            watchPage.addView(playerInfo);watchPage.addView(gap);watchPage.addView(chatBox);watchPage.addView(recentSection)
+            watchPage.addView(playerInfo);watchPage.addView(gap);watchPage.addView(chatController.chatBox);watchPage.addView(recentSection)
         }
         refreshSplitEmpty()
     }
@@ -493,172 +445,20 @@ class MainActivity:ComponentActivity(){
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }
-    private fun buildPlayerOverlay(){
-        overlayTop=row().apply{
-            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(MobileUi.videoTopScrim,Color.TRANSPARENT))
-            setPadding(dp(6),dp(4),dp(6),dp(10));visibility=View.GONE
-        }
-        overlayTop.addView(ui.iconButton(R.drawable.ic_back,"返回",MobileUi.videoText,MobileUi.videoControl){if(wide)rotate()else selectTab(1)},LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayTitle=ui.label("",13f,Color.WHITE,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
-        val heading=column().apply{addView(overlayTitle);addView(ui.gap(3))}
-        overlayDetails=ui.label("",11f,MobileUi.videoMuted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
-        heading.addView(overlayDetails)
-        overlayTop.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
-        overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏",MobileUi.videoText,MobileUi.videoControl){current?.let{toggleFavorite(it)}}
-        overlayTop.addView(overlayFavorite,LinearLayout.LayoutParams(dp(44),dp(44)))
-        playerFrame.addView(overlayTop,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
-        overlayBottom=row().apply{
-            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,intArrayOf(MobileUi.videoBottomScrim,Color.TRANSPARENT))
-            setPadding(dp(8),dp(10),dp(8),dp(5));visibility=View.GONE
-        }
-        overlayPlay=ui.iconButton(R.drawable.ic_play,"播放 / 暂停",MobileUi.videoText,MobileUi.videoControl){player?.let{if(it.playWhenReady)it.pause()else it.play()};showOverlay()}
-        overlayBottom.addView(overlayPlay,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayMute=ui.iconButton(R.drawable.ic_volume,"静音 / 恢复",MobileUi.videoText,MobileUi.videoControl){toggleMute();showOverlay()}
-        overlayBottom.addView(overlayMute,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
-        overlayBottom.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
-        overlayChat=ui.iconButton(R.drawable.ic_chat,"弹幕",MobileUi.videoText,MobileUi.videoControl){toggleChat();showOverlay()}
-        overlayBottom.addView(overlayChat,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路",MobileUi.videoText,MobileUi.videoControl){choose()}
-        overlayBottom.addView(overlayQuality,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
-        overlayAspect=ui.iconButton(R.drawable.ic_expand,"画面比例",MobileUi.videoText,MobileUi.videoControl){cycleAspectMode();showOverlay()}
-        overlayBottom.addView(overlayAspect,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayTimer=ui.button(SleepTimer.label(),compact=true){sleepTimerMenu()}
-        overlayBottom.addView(overlayTimer,LinearLayout.LayoutParams(-2,dp(44)))
-        overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏",MobileUi.videoText,MobileUi.videoControl){rotate()}
-        overlayBottom.addView(overlayFull,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
-        playerFrame.addView(overlayBottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        overlayLock=ui.iconButton(R.drawable.ic_unlock,"锁定全屏",MobileUi.videoText,MobileUi.videoControl){togglePlayerLock()}.apply{visibility=View.GONE}
-        playerFrame.addView(overlayLock,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER_VERTICAL or Gravity.START).apply{marginStart=dp(12)})
-    }
-    private fun updateOverlay(){
-        if(!::overlayPlay.isInitialized)return
-        val p=player
-        overlayTitle.text=result?.title?:current?.platform?.label.orEmpty()
-        val format=p?.videoFormat
-        val quality=format?.let{if(it.width>0&&it.height>0)minOf(it.width,it.height).toString()+"P" else ""}.orEmpty()
-        val protocol=result?.streams?.getOrNull(index)?.let{if(it.hls)"HLS" else if(it.enhancedFlv)"HEVC-FLV" else if(current?.platform==Platform.DIRECT)"媒体" else "FLV"}.orEmpty()
-        val clock=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date())
-        overlayDetails.text=listOf(clock,quality,protocol,SleepTimer.minutes().takeIf{it>0}?.let{"定时 "+it+"m"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · ")
-        overlayAspect.visibility=if(wide)View.VISIBLE else View.GONE
-        overlayAspect.contentDescription="画面比例："+aspectMode.label
-        overlayTimer.visibility=if(wide)View.VISIBLE else View.GONE
-        overlayTimer.text=SleepTimer.label()
-        overlayLock.setImageResource(if(playerLocked)R.drawable.ic_lock else R.drawable.ic_unlock)
-        overlayLock.contentDescription=if(playerLocked)"解除全屏锁定" else "锁定全屏"
-        overlayLock.setColorFilter(if(playerLocked)MobileUi.videoAccent else MobileUi.videoText)
-        overlayPlay.setImageResource(if(p?.playWhenReady==true)R.drawable.ic_pause else R.drawable.ic_play)
-        overlayMute.setImageResource(if(playerVolume<=0.001f)R.drawable.ic_muted else R.drawable.ic_volume)
-        overlayFull.setImageResource(if(wide)R.drawable.ic_collapse else R.drawable.ic_expand)
-        overlayFull.contentDescription=if(wide)"退出全屏" else "全屏"
-        overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else MobileUi.videoText)
-        overlayQuality.isEnabled=result!=null
-        overlayQuality.alpha=if(result!=null)1f else 0.4f
-        updateFavoriteAction()
-    }
-    private fun setOverlayVisible(visible:Boolean){
-        if(!::overlayTop.isInitialized)return
-        val usable=player?.mediaItemCount?.let{it>0}==true&&!voiceOnly&&selectedTab==0&&!isInPictureInPictureMode
-        if(!usable)playerLocked=false
-        val show=visible&&usable&&!playerLocked
-        val epoch=++overlayAnimationEpoch
-        overlayVisible=show
-        listOf(overlayTop,overlayBottom).forEach{v->
-            v.animate().cancel()
-            if(show){
-                if(v.visibility!=View.VISIBLE){v.alpha=0f;v.visibility=View.VISIBLE}
-                v.animate().alpha(1f).setDuration(180).start()
-            }else if(usable&&v.visibility==View.VISIBLE&&!playerLocked){
-                v.animate().alpha(0f).setDuration(180).withEndAction{
-                    if(epoch==overlayAnimationEpoch&&!overlayVisible)v.visibility=View.GONE
-                }.start()
-            }else{v.alpha=0f;v.visibility=View.GONE}
-        }
-        overlayLock.visibility=if(usable&&wide&&(show||playerLocked))View.VISIBLE else View.GONE
-        chatHandler.removeCallbacks(hideOverlay)
-        if(show&&player?.playWhenReady==true)chatHandler.postDelayed(hideOverlay,3500)
-        updateOverlay()
-    }
-    private fun showOverlay(){setOverlayVisible(true)}
-    private fun togglePlayerLock(){
-        if(!wide||player?.mediaItemCount?.let{it>0}!=true)return
-        playerLocked=!playerLocked
-        setOverlayVisible(!playerLocked)
-        if(playerLocked)showNotice("全屏已锁定，点击左侧锁图标解锁")
-    }
-    private fun applyOverlayInsets(insets:WindowInsetsCompat?){
-        if(!::overlayLock.isInitialized)return
-        val safe=if(wide&&!isInPictureInPictureMode)insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()) else null
-        val left=safe?.left?:0;val right=safe?.right?:0
-        fun margins(view:View,top:Int,bottom:Int){
-            val lp=view.layoutParams as FrameLayout.LayoutParams
-            if(lp.leftMargin!=left||lp.rightMargin!=right||lp.topMargin!=top||lp.bottomMargin!=bottom){
-                lp.leftMargin=left;lp.rightMargin=right;lp.topMargin=top;lp.bottomMargin=bottom;view.layoutParams=lp
-            }
-        }
-        margins(overlayTop,safe?.top?:0,0);margins(overlayBottom,0,safe?.bottom?:0)
-        val lock=overlayLock.layoutParams as FrameLayout.LayoutParams
-        if(lock.leftMargin!=left+dp(12)){lock.leftMargin=left+dp(12);overlayLock.layoutParams=lock}
-    }
-    private fun buildGestureHud(){
-        gestureHud=column().apply{
-            gravity=Gravity.CENTER;background=ui.shape(MobileUi.hudBackground,18)
-            setPadding(dp(18),dp(14),dp(18),dp(14));visibility=View.GONE
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        hudLabel=ui.label("",13f,MobileUi.videoMuted,true);gestureHud.addView(hudLabel);gestureHud.addView(ui.gap(6))
-        hudValue=ui.label("",24f,MobileUi.videoText,true);gestureHud.addView(hudValue);gestureHud.addView(ui.gap(10))
-        hudProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
-            max=100;progressTintList=ColorStateList.valueOf(MobileUi.videoAccent)
-        }
-        gestureHud.addView(hudProgress,LinearLayout.LayoutParams(dp(112),dp(5)))
-        playerFrame.addView(gestureHud,FrameLayout.LayoutParams(dp(164),-2,Gravity.CENTER))
-    }
-    private fun showHud(label:String,value:Float){
-        chatHandler.removeCallbacks(hideHud);gestureHud.animate().cancel()
-        hudLabel.text=label;val percent=(value*100+0.5f).toInt().coerceIn(0,100)
-        hudValue.text=percent.toString()+"%";hudProgress.progress=percent
-        gestureHud.alpha=1f;gestureHud.visibility=View.VISIBLE
-    }
-    private fun clearHud(){
-        chatHandler.removeCallbacks(hideHud)
-        if(::gestureHud.isInitialized){gestureHud.animate().cancel();gestureHud.visibility=View.GONE}
-        gestureAxis=0
-    }
     private fun showNotice(message:String){
         if(!::notice.isInitialized||isInPictureInPictureMode||isDestroyed)return
         val text=message.replace(Regex("https?://\\S+"),"[链接]").take(180)
         if(text.isBlank())return
-        chatHandler.removeCallbacks(hideNotice);notice.animate().cancel()
+        noticeHandler.removeCallbacks(hideNotice);notice.animate().cancel()
         notice.text=text;notice.alpha=1f
         val bottom=(if(navBar.visibility==View.VISIBLE)navBar.height.coerceAtLeast(dp(56)) else 0)+
             (if(miniBar.visibility==View.VISIBLE)miniBar.height.coerceAtLeast(dp(60))+dp(13) else 0)+dp(12)
         val params=notice.layoutParams as FrameLayout.LayoutParams
         params.bottomMargin=bottom;notice.layoutParams=params
-        notice.visibility=View.VISIBLE;chatHandler.postDelayed(hideNotice,2000)
+        notice.visibility=View.VISIBLE;noticeHandler.postDelayed(hideNotice,2000)
     }
     private fun clearNotice(){
-        chatHandler.removeCallbacks(hideNotice);notice.animate().cancel();notice.visibility=View.GONE
-    }
-    private fun toggleMute(){
-        if(playerVolume>0.001f){rememberedVolume=playerVolume;playerVolume=0f}
-        else playerVolume=rememberedVolume.coerceIn(0.1f,1f)
-        player?.volume=playerVolume;updateOverlay()
-    }
-    private fun applyAspectMode(){
-        if(!::video.isInitialized)return
-        video.resizeMode=when(aspectMode.effective(isInPictureInPictureMode)){
-            VideoAspectMode.FIT->AspectRatioFrameLayout.RESIZE_MODE_FIT
-            VideoAspectMode.FILL->AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            VideoAspectMode.STRETCH->AspectRatioFrameLayout.RESIZE_MODE_FILL
-        }
-    }
-    private fun cycleAspectMode(){
-        aspectMode=aspectMode.next()
-        getPreferences(MODE_PRIVATE).edit().putString("videoAspectMode",aspectMode.name).apply()
-        applyAspectMode()
-        if(::aspectAction.isInitialized)aspectAction.text="画面："+aspectMode.label
-        updateOverlay();settingsController?.refresh()
-        showNotice("画面："+aspectMode.label)
+        noticeHandler.removeCallbacks(hideNotice);notice.animate().cancel();notice.visibility=View.GONE
     }
     private fun sleepTimerMenu(){
         val values=listOf(0,15,30,60,90)
@@ -668,12 +468,7 @@ class MainActivity:ComponentActivity(){
             showNotice(if(values[i]==0)"已取消定时关闭" else "将在 "+values[i]+" 分钟后停止播放与后台音频")
         }
     }
-    private fun updateTimerUi(){
-        if(::timerAction.isInitialized)timerAction.text=SleepTimer.label()
-        if(::overlayTimer.isInitialized)overlayTimer.text=SleepTimer.label()
-        updateOverlay()
-        settingsController?.refresh()
-    }
+    private fun updateTimerUi(){playerOverlay.updateTimerUi();settingsController?.refresh()}
     private fun playerMore(){
         fun a(name:String,icon:Int,action:()->Unit)=MobileUi.SheetAction(name,icon,action)
         ui.actionSheet("更多播放操作",listOf(
@@ -686,9 +481,9 @@ class MainActivity:ComponentActivity(){
             a("后台听",R.drawable.ic_volume){audioMenu()},
             a("双屏",R.drawable.ic_nav_live){openDual()},
             a("语音模式",R.drawable.ic_volume){toggleVoice()},
-            a("弹幕设置",R.drawable.ic_chat){danmakuSettings()},
+            a("弹幕设置",R.drawable.ic_chat){chatController.danmakuSettings()},
             a("定时关闭",R.drawable.ic_more){sleepTimerMenu()},
-            a("画面比例："+aspectMode.label,R.drawable.ic_expand){cycleAspectMode()},
+            a("画面比例："+aspectMode.label,R.drawable.ic_expand){playerOverlay.cycleAspectMode()},
             a("播放诊断",R.drawable.ic_quality){diagnostics()},
             a("停止播放",R.drawable.ic_close){stopPlayback(false)}
         ))
@@ -696,7 +491,7 @@ class MainActivity:ComponentActivity(){
     private fun stopPlayback(clearRoom:Boolean){
         SleepTimer.cancel()
         ++inputRequest;shortTask?.cancel(true)
-        playback.stop(clearRoom);stopChat()
+        playback.stop(clearRoom);chatController.stopChat()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         if(clearRoom){if(::lines.isInitialized)lines.isEnabled=false;videoRatio=16f/9f}
         refreshMini();status.text="已停止播放"
@@ -704,12 +499,12 @@ class MainActivity:ComponentActivity(){
     }
     private fun toggleFavorite(room:Room){favoritesController.toggle(room,if(current==room)result?.hostId.orEmpty() else "")}
     private fun updateFavoriteAction(){
-        if(!::favoriteAction.isInitialized||!::overlayFavorite.isInitialized)return
-        val saved=current?.let{favoritesController.contains(it)}==true
-        val id=if(saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite
-        ui.updateAction(favoriteAction,id,if(saved)"已收藏" else "收藏",if(saved)MobileUi.accent else MobileUi.text)
-        overlayFavorite.setImageResource(id);overlayFavorite.setColorFilter(if(saved)MobileUi.videoAccent else MobileUi.videoText)
-        overlayFavorite.contentDescription=if(saved)"取消收藏" else "收藏直播间"
+        if(::favoriteAction.isInitialized){
+            val saved=current?.let{favoritesController.contains(it)}==true
+            val id=if(saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite
+            ui.updateAction(favoriteAction,id,if(saved)"已收藏" else "收藏",if(saved)MobileUi.accent else MobileUi.text)
+        }
+        playerOverlay.updateFavorite()
     }
     private fun rememberRoom(room:Room,title:String){
         val next=RecentRooms.push(recentRooms,room,title)
@@ -755,25 +550,20 @@ class MainActivity:ComponentActivity(){
             fun entry(title:String,desc:String,summary:(()->String)?=null,action:()->Unit)=SettingsController.Entry(title,desc,summary,action)
             controller.group("外观",listOf(entry("主题","跟随系统、深色、浅色",{ThemeSettings.mode(this).label}){themeMenu()}))
             controller.group("观看体验",listOf(
-                entry("弹幕设置","字号、速度、密度、区域、关键词及安全正则",{danmakuOptions.fontSp.toString()+"sp"}){danmakuSettings()},
+                entry("弹幕设置","字号、速度、密度、区域、关键词及安全正则",{danmakuOptions.fontSp.toString()+"sp"}){chatController.danmakuSettings()},
                 entry("高清解码","H.265 HLS / FLV 实验兼容",{
                     if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
                 }){codecMenu()},
                 entry("播放缓冲","低延迟、均衡、稳定",{bufferProfile.label}){bufferMenu()},
                 entry("定时关闭","到期停止播放器与后台音频",{SleepTimer.label()}){sleepTimerMenu()},
-                entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){cycleAspectMode()},
+                entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){playerOverlay.cycleAspectMode()},
                 entry("后台听直播","锁屏及通知栏音频控制",{if(AudioService.active)"运行中" else "关闭"}){audioMenu()},
                 entry("双屏观看","同时播放两个直播间"){openDual()},
                 entry("语音模式","关闭视频解码，保留声音",{if(voiceOnly)"已开启" else "关闭"}){toggleVoice()},
                 entry("启动页面","发现、收藏或播放器",{listOf("播放器","发现页","收藏页")[getPreferences(MODE_PRIVATE).getInt("startTab",1).coerceIn(0,2)]}){startupMenu()},
                 entry("小红书语音房识别","识别暗色占位画面并提示",{listOf("关闭","提示","自动")[voiceDetection.coerceIn(0,2)]}){voiceDetectionMenu()}
             ),listOf(SettingsController.Toggle("滚动弹幕","在视频上显示接收到的聊天消息",{danmakuOptions.scrolling}){on->
-                danmakuOptions=danmakuOptions.copy(scrolling=on)
-                getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",on).apply()
-                if(::danmakuView.isInitialized){
-                    danmakuView.options=danmakuOptions
-                    danmakuView.visibility=if(chatEnabled&&on&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
-                }
+                chatController.setScrolling(on)
                 status.text=if(on)"滚动弹幕已开启" else "滚动弹幕已关闭"
             }))
             controller.group("账号与收藏",listOf(
@@ -832,7 +622,7 @@ class MainActivity:ComponentActivity(){
         idleProgress.visibility=if(resolving)View.VISIBLE else View.GONE
         idleDiscover.visibility=if(resolving)View.GONE else View.VISIBLE
         idleDiscover.text=if(r!=null)"重新连接" else "打开直播间"
-        updateOverlay()
+        playerOverlay.updateOverlay()
     }
     private fun selectTab(index:Int){
         if(index !in 0..3)return
@@ -844,13 +634,13 @@ class MainActivity:ComponentActivity(){
         if(index==1)discoveryController?.show()
         if(index==2)favoritesController.show()
         if(index==3)showSettings()
-        if(index!=0)setOverlayVisible(false)
+        if(index!=0)playerOverlay.setOverlayVisible(false)
         player?.let{
             it.trackSelectionParameters=it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly||selectedTab!=0).build()
             updateScreenAwake(it)
             if(index==0)startVoiceProbe(it)else voiceProbe.stop()
         }
-        if(index==0)restoreChatIfReady()
+        if(index==0)chatController.restoreChatIfReady()
     }
     private fun applyPageLayout(){
         if(!::navBar.isInitialized)return
@@ -877,19 +667,18 @@ class MainActivity:ComponentActivity(){
         watchSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
         infoSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
         playerInfo.setPadding(dp(if(full)6 else 12),dp(if(full)4 else 12),dp(if(full)6 else 12),dp(if(full)4 else 12))
-        chatBox.visibility=if(!full&&live&&chatEnabled)View.VISIBLE else View.GONE
-        danmakuView.visibility=if(!pip&&live&&chatEnabled&&danmakuOptions.scrolling)View.VISIBLE else View.GONE
+        chatController.applyVisibility(full,live,pip)
         watchPage.setPadding(if(full)0 else dp(14),if(full)0 else dp(2),if(full)0 else dp(14),if(full)0 else dp(12))
         playerFrame.layoutParams=if(full)LinearLayout.LayoutParams(-1,0,1f)else LinearLayout.LayoutParams(-1,portraitVideoHeight())
         video.useController=false
-        applyAspectMode()
-        if(!wide||pip){playerLocked=false;setOverlayVisible(false)}
-        if(pip)clearHud()
+        playerOverlay.applyAspectMode()
+        if(!wide||pip){playerLocked=false;playerOverlay.setOverlayVisible(false)}
+        if(pip)playerOverlay.clearHud()
         }
         val attrs=window.attributes
         val cutoutMode=if(wide&&!pip)WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
         if(attrs.layoutInDisplayCutoutMode!=cutoutMode){attrs.layoutInDisplayCutoutMode=cutoutMode;window.attributes=attrs}
-        if(::playerFrame.isInitialized){applyOverlayInsets(ViewCompat.getRootWindowInsets(root));ViewCompat.requestApplyInsets(playerFrame)}
+        if(::playerFrame.isInitialized){playerOverlay.applyOverlayInsets(ViewCompat.getRootWindowInsets(root));ViewCompat.requestApplyInsets(playerFrame)}
         val insets=WindowCompat.getInsetsController(window,root)
         insets.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if(wide&&!pip)insets.hide(WindowInsetsCompat.Type.systemBars())else insets.show(WindowInsetsCompat.Type.systemBars())
@@ -904,7 +693,7 @@ class MainActivity:ComponentActivity(){
         if(::backCallback.isInitialized)backCallback.isEnabled=wide||selectedTab!=1
         refreshMini()
         if(full){watchScroll.post{watchScroll.scrollTo(0,0)}}
-        if(wide&&!pip&&player!=null)showOverlay()
+        if(wide&&!pip&&player!=null)playerOverlay.showOverlay()
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
@@ -975,64 +764,10 @@ class MainActivity:ComponentActivity(){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if(inPictureInPictureMode){
             if(selectedTab!=0)selectTab(0)
-            suspendChat(playback.shouldRestore());danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
+            chatController.suspendChat(playback.shouldRestore());chatController.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
         }else wide=explicitFullscreen||autoFullscreen(newConfig)
         applyPageLayout()
-        if(!inPictureInPictureMode)restoreChatIfReady()
-    }
-    private fun toggleChat(){
-        val room=current
-        if(chatEnabled){stopChat();chatBox.visibility=View.GONE;updateChatAction();return}
-        if(room==null||room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)){
-            status.text="原生弹幕目前支持B站、斗鱼、虎牙和抖音；小红书请使用官方网页"
-            return
-        }
-        chatResumeRoom=null;chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(room)
-    }
-    private fun startChat(room:Room){
-        clearChat()
-        if(!chatEnabled)return
-        if(room.platform !in setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)){stopChat();updateChatAction();chatBox.visibility=View.GONE;return}
-        val ticket=++chatGeneration
-        chatInbox.reset(ticket)
-        chatBox.visibility=if(isInPictureInPictureMode||wide)View.GONE else View.VISIBLE
-        danmakuView.visibility=if(isInPictureInPictureMode||!danmakuOptions.scrolling)View.GONE else View.VISIBLE
-        chatStatus.text="连接弹幕中";chatText.text=""
-        chat=ChatSession(applicationContext,room,{s->runOnUiThread{if(ticket==chatGeneration&&chatEnabled&&!isDestroyed)chatStatus.text=s}},{m->
-            if(ticket==chatGeneration&&chatEnabled&&chatInbox.offer(ticket,m)){
-                chatHandler.postAtTime(Runnable{flushChat(ticket)},chatFlushToken,SystemClock.uptimeMillis()+250L)
-            }
-        }).also{it.start()}
-    }
-    private fun clearChat(){
-        ++chatGeneration;chat?.close();chat=null
-        chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();if(::danmakuView.isInitialized)danmakuView.clearMessages()
-    }
-    private fun stopChat(clearResume:Boolean=true){
-        if(clearResume)chatResumeRoom=null
-        chatEnabled=false;refreshSplitEmpty();clearChat()
-        if(::chatBox.isInitialized)chatBox.visibility=View.GONE
-        if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE
-        updateChatAction()
-    }
-    private fun suspendChat(willResume:Boolean){
-        chatResumeRoom=ChatResumePolicy.capture(current,chatEnabled||chatResumeRoom==current&&current!=null,willResume)
-        stopChat(clearResume=false)
-    }
-    private fun restoreChatIfReady(){
-        val pending=chatResumeRoom?:return
-        if(!::playback.isInitialized||!activityStarted||isInPictureInPictureMode)return
-        if(current!=pending||!playback.shouldRestore()||AudioService.active){chatResumeRoom=null;return}
-        if(!ChatResumePolicy.canRestore(pending,current,selectedTab==0,true,playback.shouldRestore()))return
-        chatResumeRoom=null
-        if(!chatEnabled){
-            ensureWatchPage();chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(pending)
-        }
-    }
-    private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else MobileUi.videoText)}
-    private fun loadDanmakuOptions():DanmakuOptions{
-        val prefs=getPreferences(MODE_PRIVATE)
-        return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty(),prefs.getInt("chatSpeed",100).coerceIn(60,160),prefs.getInt("chatDensity",100).coerceIn(25,100))
+        if(!inPictureInPictureMode)chatController.restoreChatIfReady()
     }
     private fun settingsMenu(){selectTab(3)}
     private fun codecMenu(){
@@ -1121,7 +856,7 @@ class MainActivity:ComponentActivity(){
         voiceStage.visibility=if(voiceOnly)View.VISIBLE else View.GONE
         voicePause.text=if(p.playWhenReady)"暂停" else "继续"
         updateScreenAwake(p)
-        if(voiceOnly){setOverlayVisible(false);voiceProbe.stop();voiceHint.visibility=View.GONE}else updateOverlay()
+        if(voiceOnly){playerOverlay.setOverlayVisible(false);voiceProbe.stop();voiceHint.visibility=View.GONE}else playerOverlay.updateOverlay()
     }
     private fun officialMenu(){
         val platforms=Platform.entries.filter{it!=Platform.DIRECT}
@@ -1183,40 +918,6 @@ class MainActivity:ComponentActivity(){
         }
         updateRows();refreshLoginStatus(true){updateRows()}
     }
-    private fun danmakuSettings(){
-        val fields=column().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
-        val scroll=ui.styleCheck(CheckBox(this).apply{text="显示滚动弹幕";isChecked=danmakuOptions.scrolling})
-        fields.addView(scroll)
-        fun seek(name:String,min:Int,max:Int,value:Int):SeekBar{
-            val caption=label(name+"："+value,14f)
-            fields.addView(caption)
-            val bar=SeekBar(this).apply{this.max=max-min;progress=value-min}
-            bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-                override fun onProgressChanged(s:SeekBar?,progress:Int,fromUser:Boolean){caption.text=name+"："+(progress+min)}
-                override fun onStartTrackingTouch(s:SeekBar?){}
-                override fun onStopTrackingTouch(s:SeekBar?){}
-            })
-            fields.addView(bar);return bar
-        }
-        val size=seek("字号",12,30,danmakuOptions.fontSp)
-        val alpha=seek("不透明度",20,100,danmakuOptions.opacity)
-        val area=seek("显示区域（%）",25,100,danmakuOptions.area)
-        val speed=seek("速度（%）",60,160,danmakuOptions.speedPercent)
-        val density=seek("密度（%）",25,100,danmakuOptions.density)
-        val block=ui.field(EditText(this).apply{hint="关键词用逗号或换行分隔；/表达式/ 为安全正则";setText(danmakuOptions.blocked);maxLines=4})
-        fields.addView(block)
-        fields.addView(ui.label("正则支持字符类、锚点、分支和单次简单重复；复杂或无效表达式忽略。",11f,MobileUi.muted))
-        val scroller=ScrollView(this).apply{addView(fields)}
-        AlertDialog.Builder(this).setTitle("弹幕设置").setView(scroller).setPositiveButton("保存"){_,_->
-            danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048),speed.progress+60,density.progress+25)
-            getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).putInt("chatSpeed",danmakuOptions.speedPercent).putInt("chatDensity",danmakuOptions.density).apply()
-            if(::danmakuView.isInitialized){
-                danmakuView.options=danmakuOptions
-                danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
-            }
-            settingsController?.refresh()
-        }.setNegativeButton("取消",null).show()
-    }
     private fun audioMenu(){
         AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
             if(i==1){SleepTimer.cancel();stopService(Intent(this,AudioService::class.java));status.text="已请求停止后台音频";return@setItems}
@@ -1225,7 +926,7 @@ class MainActivity:ComponentActivity(){
             val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id).putExtra("sleepExpirationSerial",SleepTimer.expirationSerial)
             runCatching{
                 startForegroundService(intent)
-                playback.stop(false);stopChat();updateChatAction()
+                playback.stop(false);chatController.stopChat();chatController.updateChatAction()
                 status.text="已切换后台音频，通知栏可暂停或停止"
             }.onFailure{status.text="无法启动后台音频："+it.message}
         }.show()
@@ -1289,10 +990,10 @@ class MainActivity:ComponentActivity(){
     }
     private fun playbackEvents()=object:PlayerController.Events{
         override fun reset(){
-            clearHud();playerLocked=false
+            playerOverlay.clearHud();playerLocked=false
             if(::video.isInitialized)video.keepScreenOn=false
             voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
-            setOverlayVisible(false)
+            playerOverlay.setOverlayVisible(false)
             if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
         }
         override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
@@ -1302,7 +1003,7 @@ class MainActivity:ComponentActivity(){
             if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
             if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
             voiceToggle.visibility=if(room.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
-            if(chatEnabled)startChat(room)
+            if(chatEnabled)chatController.startChat(room)
             if(::input.isInitialized){
                 platform.setSelection(room.platform.ordinal);input.setText(room.id)
                 (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
@@ -1323,7 +1024,7 @@ class MainActivity:ComponentActivity(){
             player?.let{if(::video.isInitialized)updateScreenAwake(it)}
             refreshMini()
         }
-        override fun firstFrame(player:ExoPlayer){startVoiceProbe(player);showOverlay()}
+        override fun firstFrame(player:ExoPlayer){startVoiceProbe(player);playerOverlay.showOverlay()}
         override fun videoRatio(ratio:Float){
             videoRatio=ratio
             if(!wide&&!isInPictureInPictureMode&&::playerFrame.isInitialized)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
@@ -1331,63 +1032,12 @@ class MainActivity:ComponentActivity(){
         override fun playWhenReady(player:ExoPlayer,ready:Boolean){
             if(!ready&&!playback.shouldRestore())chatResumeRoom=null
             if(::voicePause.isInitialized)voicePause.text=if(ready)"暂停" else "继续"
-            if(!ready||overlayVisible)showOverlay()
+            if(!ready||overlayVisible)playerOverlay.showOverlay()
         }
         override fun playing(player:ExoPlayer,playing:Boolean){if(playing&&player.videoFormat!=null)startVoiceProbe(player)}
         override fun message(message:String){if(!isDestroyed&&::status.isInitialized)status.text=message.replace(Regex("https?://\\S+"),"[链接]").take(200)}
     }
     private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=selectedTab==0&&!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
-    private fun installGestures(){
-        val detector=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
-            override fun onDown(e:MotionEvent):Boolean{gestureAxis=0;return true}
-            override fun onSingleTapConfirmed(e:MotionEvent):Boolean{
-                if(playerLocked)return true
-                if(overlayVisible)setOverlayVisible(false)else showOverlay()
-                return true
-            }
-            override fun onDoubleTap(e:MotionEvent):Boolean{
-                if(!isInPictureInPictureMode&&!playerLocked)rotate()
-                return true
-            }
-            override fun onScroll(e1:MotionEvent?,e2:MotionEvent,distanceX:Float,distanceY:Float):Boolean{
-                if(playerLocked||e1==null||video.height<=0)return false
-                if(gestureAxis==0){
-                    val x=kotlin.math.abs(e2.x-e1.x);val y=kotlin.math.abs(e2.y-e1.y)
-                    if(y<x)return false
-                    gestureAxis=if(e1.x<video.width/2)1 else 2
-                    video.parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                val delta=distanceY/video.height.toFloat()
-                if(gestureAxis==1){
-                    val attributes=window.attributes
-                    val brightness=attributes.screenBrightness.takeIf{it>=0f}?:runCatching{
-                        android.provider.Settings.System.getInt(contentResolver,android.provider.Settings.System.SCREEN_BRIGHTNESS)/255f
-                    }.getOrDefault(0.5f)
-                    val value=(brightness+delta).coerceIn(0.05f,1f)
-                    attributes.screenBrightness=value;window.attributes=attributes;showHud("亮度",value)
-                }else{
-                    playerVolume=(playerVolume+delta).coerceIn(0f,1f);player?.volume=playerVolume
-                    if(playerVolume>0.001f)rememberedVolume=playerVolume
-                    showHud("音量",playerVolume)
-                    overlayMute.setImageResource(if(playerVolume<=0.001f)R.drawable.ic_muted else R.drawable.ic_volume)
-                }
-                return true
-            }
-        })
-        video.setOnTouchListener{_,event->
-            if(isInPictureInPictureMode||player?.mediaItemCount?.let{it>0}!=true)return@setOnTouchListener false
-            // Start ownership before a ScrollView can intercept the first move;
-            // controls outside the video retain ordinary scrolling.
-            if(event.actionMasked==MotionEvent.ACTION_DOWN)video.parent?.requestDisallowInterceptTouchEvent(true)
-            val handled=if(playerLocked)true else detector.onTouchEvent(event)
-            if(event.actionMasked==MotionEvent.ACTION_UP||event.actionMasked==MotionEvent.ACTION_CANCEL){
-                video.parent?.requestDisallowInterceptTouchEvent(false)
-                if(gestureAxis!=0){chatHandler.removeCallbacks(hideHud);chatHandler.postDelayed(hideHud,800)}
-                gestureAxis=0
-            }
-            handled||event.actionMasked==MotionEvent.ACTION_DOWN
-        }
-    }
     private fun choose(){
         val r=result?:return
         val choices=LineChoices.choices(r)
@@ -1415,7 +1065,7 @@ class MainActivity:ComponentActivity(){
         AlertDialog.Builder(this).setTitle("累计观看时长").setMessage("总计："+duration(total)+"\n\n"+entries.ifBlank{"暂无记录"}).setPositiveButton("关闭",null).show()
     }
     private fun rotate(){
-        if(playerLocked){togglePlayerLock();return}
+        if(playerLocked){playerOverlay.togglePlayerLock();return}
         selectTab(0);wide=!wide;explicitFullscreen=wide
         val config=resources.configuration
         requestedOrientation=if(LayoutPolicy.wideDevice(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp))ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -1428,16 +1078,16 @@ class MainActivity:ComponentActivity(){
         if(selectedTab==2)favoritesController.show()
         if(selectedTab==3)showSettings()
         playback.resume(!AudioService.active&&!isInPictureInPictureMode)
-        restoreChatIfReady()
+        chatController.restoreChatIfReady()
     }
     override fun onStop(){
         super.onStop();activityStarted=false;discoveryController?.hide();favoritesController.cancelRefresh()
-        suspendChat(playback.shouldRestore()&&!AudioService.active&&!isFinishing)
+        chatController.suspendChat(playback.shouldRestore()&&!AudioService.active&&!isFinishing)
         if(isInPictureInPictureMode)return
         ++inputRequest;shortTask?.cancel(true)
         val resume=playback.suspend(!AudioService.active&&!isFinishing)
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }
