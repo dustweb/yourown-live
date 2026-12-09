@@ -249,6 +249,7 @@ internal class PlayerController(
         val elapsed=SystemClock.elapsedRealtime()-watchingSince;watchingSince=0L
         if(current?.let{history.add(it,elapsed)}==true)preferences.edit().putString("watchHistory",history.dump()).apply()
     }
+    fun shouldRestore()=suspended?.shouldResume==true||(autoResumeAllowed&&(resolving||player?.playWhenReady==true))
     fun watchStats():Pair<Long,List<Pair<String,Long>>>{
         recordWatch()
         if(player?.isPlaying==true)watchingSince=SystemClock.elapsedRealtime()

@@ -108,7 +108,7 @@ internal class DiscoveryController(
         }
         private fun bindFavorite(h:Holder,tile:Tile){
             h.action.setImageResource(if(tile.saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite)
-            h.action.setColorFilter(if(tile.saved)MobileUi.accent else Color.WHITE)
+            h.action.setColorFilter(if(tile.saved)MobileUi.videoAccent else Color.WHITE)
             h.action.contentDescription=if(tile.saved)"取消收藏" else "收藏直播间"
         }
         override fun onBindViewHolder(h:Holder,position:Int){
@@ -122,7 +122,7 @@ internal class DiscoveryController(
             h.subtitle.background=if(placeholder)ui.shape(MobileUi.raised,7)else null
             h.badge.text=tile.platform.label
             h.badge.background=badgeStates[tile.platform]?.newDrawable()?.mutate()?:ui.shape(0xe6101318.toInt(),8).also{it.constantState?.let{state->badgeStates[tile.platform]=state}}
-            h.badge.setTextColor(MobileUi.platformColor(tile.platform))
+            h.badge.setTextColor(MobileUi.coverPlatformColor(tile.platform))
             bindFavorite(h,tile)
             h.action.setOnClickListener{h.tile?.room?.room?.let(onToggle)}
             h.view.setOnClickListener{h.tile?.takeIf{it.placeholder<0}?.let{t->if(t.room==null)onOfficial(t.platform,t.keyword)else onOpen(t.room.room)}}
@@ -214,7 +214,7 @@ internal class DiscoveryController(
         })
         keyword.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){fetch(true);true}else false}
     }
-    private fun spanCount()=(activity.resources.configuration.screenWidthDp/180).coerceIn(2,4)
+    private fun spanCount()=LayoutPolicy.gridColumns(activity.resources.configuration.screenWidthDp)
     fun show(){
         if(closed)return
         active=true;layout.spanCount=spanCount()

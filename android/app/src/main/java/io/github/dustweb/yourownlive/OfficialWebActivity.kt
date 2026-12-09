@@ -25,6 +25,7 @@ class OfficialWebActivity:Activity(){
         return url.scheme=="https"&&url.userInfo==null&&url.port in setOf(-1,443)&&(host==domain||host.endsWith("."+domain))
     }
     override fun onCreate(savedInstanceState:Bundle?){
+        ThemeSettings.apply(this)
         super.onCreate(savedInstanceState)
         platform=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()?:run{finish();return}
         if(platform==Platform.DIRECT){finish();return}
@@ -68,7 +69,7 @@ class OfficialWebActivity:Activity(){
             }
             override fun onPageFinished(view:WebView,url:String){currentUrl.text=Uri.parse(url).host.orEmpty();CookieManager.getInstance().flush()}
         }
-        root.addView(web,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));setContentView(root);web.loadUrl(initial)
+        root.addView(web,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));setContentView(root);ScreenInsets.bind(this,root);web.loadUrl(initial)
     }
     private fun pageTools(){
         if(!activeXhs())return

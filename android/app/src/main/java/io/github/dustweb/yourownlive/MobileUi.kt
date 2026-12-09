@@ -20,24 +20,42 @@ import android.widget.*
 class MobileUi(private val context:Context){
     private var activeSheet:Dialog?=null
     fun dismissSheet(){val old=activeSheet;activeSheet=null;old?.dismiss()}
+    data class Palette(val bg:Int,val surface:Int,val raised:Int,val line:Int,val text:Int,val muted:Int,val accent:Int,val accentInk:Int,val online:Int,val amber:Int,val red:Int,val navSelected:Int,val disabled:Int,val disabledText:Int,val hint:Int,val snackbar:Int)
     companion object {
-        val bg=0xff101318.toInt()
-        val surface=0xff191e26.toInt()
-        val raised=0xff252d38.toInt()
-        val line=0xff303947.toInt()
-        val text=0xfff2f5f8.toInt()
-        val muted=0xffa6afbc.toInt()
-        val accent=0xff6ce2c3.toInt()
-        val accentInk=0xff082d27.toInt()
-        val online=0xff70e5a0.toInt()
-        val amber=0xfff1c681.toInt()
-        val red=0xffff8c95.toInt()
-        fun platformColor(p:Platform)=when(p){
+        private val darkPalette=Palette(0xff101318.toInt(),0xff191e26.toInt(),0xff252d38.toInt(),0xff303947.toInt(),0xfff2f5f8.toInt(),0xffa6afbc.toInt(),0xff6ce2c3.toInt(),0xff082d27.toInt(),0xff70e5a0.toInt(),0xfff1c681.toInt(),0xffff8c95.toInt(),0xff214039.toInt(),0xff1b2736.toInt(),0xff69798b.toInt(),0xff8293a8.toInt(),0xf22b3640.toInt())
+        private val lightPalette=Palette(0xfff4f6f7.toInt(),0xffffffff.toInt(),0xffe9eef1.toInt(),0xffd5dfe3.toInt(),0xff17242a.toInt(),0xff53656e.toInt(),0xff007b65.toInt(),0xffffffff.toInt(),0xff137342.toInt(),0xff86540c.toInt(),0xffb62e44.toInt(),0xffd5f1e9.toInt(),0xffe2e8eb.toInt(),0xff84929a.toInt(),0xff637680.toInt(),0xf2e0eeea.toInt())
+        var dark=true
+            private set
+        private var palette=darkPalette
+        fun useDark(value:Boolean){dark=value;palette=if(value)darkPalette else lightPalette}
+        val bg get()=palette.bg
+        val surface get()=palette.surface
+        val raised get()=palette.raised
+        val line get()=palette.line
+        val text get()=palette.text
+        val muted get()=palette.muted
+        val accent get()=palette.accent
+        val accentInk get()=palette.accentInk
+        val online get()=palette.online
+        val amber get()=palette.amber
+        val red get()=palette.red
+        val navSelected get()=palette.navSelected
+        val videoAccent=0xff6ce2c3.toInt()
+        val videoControl=0xe6252d38.toInt()
+        fun coverPlatformColor(p:Platform)=when(p){
             Platform.BILIBILI->0xfffb91b5.toInt()
             Platform.HUYA->0xffffbb62.toInt()
             Platform.DOUYU->0xffff986d.toInt()
             Platform.DOUYIN->0xff8be5ef.toInt()
             Platform.XIAOHONGSHU->0xffff8795.toInt()
+            Platform.DIRECT->videoAccent
+        }
+        fun platformColor(p:Platform)=if(dark)coverPlatformColor(p)else when(p){
+            Platform.BILIBILI->0xffa52d64.toInt()
+            Platform.HUYA->0xff995600.toInt()
+            Platform.DOUYU->0xffa9471c.toInt()
+            Platform.DOUYIN->0xff176a78.toInt()
+            Platform.XIAOHONGSHU->0xffbb334a.toInt()
             Platform.DIRECT->accent
         }
     }
@@ -47,7 +65,7 @@ class MobileUi(private val context:Context){
         if(border!=null)setStroke(dp(1),border)
     }
     fun ripple(color:Int,radius:Int=14,border:Int?=null):RippleDrawable=RippleDrawable(
-        ColorStateList.valueOf(0x26ffffff),shape(color,radius,border),shape(Color.WHITE,radius)
+        ColorStateList.valueOf(if(dark)0x26ffffff else 0x18000000),shape(color,radius,border),shape(Color.WHITE,radius)
     )
     fun column()=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
     fun row()=LinearLayout(context).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
@@ -73,12 +91,12 @@ class MobileUi(private val context:Context){
         val color=if(primary)accentInk else text
         val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf())
         val backgrounds=android.graphics.drawable.StateListDrawable().apply{
-            addState(states[0],shape(0xff1b2736.toInt(),12))
+            addState(states[0],shape(palette.disabled,12))
             addState(states[1],shape(bgColor,12))
         }
         button.backgroundTintList=null
         button.background=RippleDrawable(ColorStateList.valueOf(0x22ffffff),backgrounds,shape(Color.WHITE,14))
-        button.setTextColor(ColorStateList(states,intArrayOf(0xff69798b.toInt(),color)))
+        button.setTextColor(ColorStateList(states,intArrayOf(palette.disabledText,color)))
     }
     fun addWeight(row:LinearLayout,child:View,weight:Float=1f,margin:Int=5){
         row.addView(child,LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,weight).apply{
@@ -87,7 +105,7 @@ class MobileUi(private val context:Context){
     }
     fun field(view:EditText):EditText=view.apply{
         background=shape(raised,16)
-        setTextColor(MobileUi.text);setHintTextColor(0xff8293a8.toInt())
+        setTextColor(MobileUi.text);setHintTextColor(palette.hint)
         setPadding(dp(12),dp(11),dp(12),dp(11));minHeight=dp(46)
         textSize=14f
     }
@@ -142,7 +160,7 @@ class MobileUi(private val context:Context){
     }
     fun snackbar():TextView=label("",13f,MobileUi.text,true).apply{
         maxLines=2;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_VERTICAL
-        background=shape(0xf22b3640.toInt(),14);elevation=dp(8).toFloat()
+        background=shape(palette.snackbar,14);elevation=dp(8).toFloat()
         setPadding(dp(16),dp(12),dp(16),dp(12));visibility=View.GONE
         accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
     }

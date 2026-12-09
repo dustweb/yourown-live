@@ -28,6 +28,7 @@ class DualActivity:Activity(){
     private val ui=MobileUi(this)
     private fun dp(n:Int)=ui.dp(n)
     override fun onCreate(savedInstanceState:Bundle?){
+        ThemeSettings.apply(this)
         super.onCreate(savedInstanceState)
         stopService(Intent(this,AudioService::class.java))
         val root=ui.column().apply{setPadding(dp(12),dp(10),dp(12),dp(10));setBackgroundColor(MobileUi.bg)}
@@ -59,7 +60,7 @@ class DualActivity:Activity(){
             root.addView(wrap,LinearLayout.LayoutParams(-1,0,1f).apply{if(i==1)topMargin=dp(10)})
             panes.add(Pane(input,select,status,video))
         }
-        setContentView(root)
+        setContentView(root);ScreenInsets.bind(this,root)
         val p=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()
         val id=intent.getStringExtra("id").orEmpty()
         if(p!=null&&id.isNotBlank()){panes[0].select.setSelection(p.ordinal);panes[0].input.setText(id);open(0)}

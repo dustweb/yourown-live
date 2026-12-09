@@ -158,6 +158,12 @@ class MainActivity:ComponentActivity(){
         get()=playback.bufferProfile
         set(value){playback.bufferProfile=value}
     private var wide=false
+    private var explicitFullscreen=false
+    private lateinit var shell:FrameLayout
+    private var splitWatch=false
+    private var splitLeft:LinearLayout?=null
+    private var splitRight:LinearLayout?=null
+    private var splitEmpty:LinearLayout?=null
     private lateinit var root:LinearLayout
     private lateinit var top:LinearLayout
     private lateinit var lower:LinearLayout
@@ -205,6 +211,7 @@ class MainActivity:ComponentActivity(){
     private fun row()=ui.row()
     private fun add(r:LinearLayout,b:Button)=ui.addWeight(r,b)
     override fun onCreate(savedInstanceState:Bundle?){
+        ThemeSettings.apply(this)
         super.onCreate(savedInstanceState)
         playback=PlayerController(applicationContext,getPreferences(MODE_PRIVATE),workers.playback,playbackEvents())
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
@@ -259,9 +266,11 @@ class MainActivity:ComponentActivity(){
             navBar.addView(tab,LinearLayout.LayoutParams(0,dp(56),1f).apply{marginStart=dp(3);marginEnd=dp(3)})
         }
         root.addView(navBar,LinearLayout.LayoutParams(-1,-2))
-        val shell=FrameLayout(this).apply{addView(root,FrameLayout.LayoutParams(-1,-1));addView(notice,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{setMargins(dp(14),0,dp(14),dp(80))})}
+        shell=FrameLayout(this).apply{setBackgroundColor(MobileUi.bg);addView(root,FrameLayout.LayoutParams(-1,-1));addView(notice,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{setMargins(dp(14),0,dp(14),dp(80))})}
         setContentView(shell)
-        wide=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+        explicitFullscreen=savedInstanceState?.getBoolean("fullscreen",false)==true
+        wide=explicitFullscreen||autoFullscreen(resources.configuration)
+        ScreenInsets.bind(this,shell){wide||isInPictureInPictureMode}
         recentRooms=RecentRooms.decode(getPreferences(MODE_PRIVATE).getString("recentRooms","[]").orEmpty())
         favoritesController.load();renderRecent();LiveReminders.sync(this)
         status.addTextChangedListener(object:TextWatcher{
@@ -273,7 +282,7 @@ class MainActivity:ComponentActivity(){
             }
             override fun afterTextChanged(s:Editable?){}
         })
-        val start=getPreferences(MODE_PRIVATE).getInt("startTab",1).coerceIn(0,2)
+        val start=(savedInstanceState?.getInt("tab")?:getPreferences(MODE_PRIVATE).getInt("startTab",1)).coerceIn(0,3)
         backCallback=object:OnBackPressedCallback(false){
             override fun handleOnBackPressed(){
                 if(wide&&playerLocked){togglePlayerLock();return}
@@ -283,8 +292,18 @@ class MainActivity:ComponentActivity(){
         }
         onBackPressedDispatcher.addCallback(this,backCallback)
         selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
+        val shared=intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION
         receiveShare(intent)
+        if(!shared)savedInstanceState?.getString("restoreRoom")?.let{id->
+            runCatching{RoomInput.parse(id,Platform.valueOf(savedInstanceState.getString("restorePlatform").orEmpty()))}.onSuccess{open(it,true)}
+        }
     }
+    override fun onSaveInstanceState(out:Bundle){
+        out.putInt("tab",selectedTab);out.putBoolean("fullscreen",explicitFullscreen)
+        if(::playback.isInitialized&&playback.shouldRestore())current?.takeIf{it.platform!=Platform.DIRECT}?.let{out.putString("restorePlatform",it.platform.name);out.putString("restoreRoom",it.id)}
+        super.onSaveInstanceState(out)
+    }
+    private fun autoFullscreen(config:Configuration)=config.orientation==Configuration.ORIENTATION_LANDSCAPE&&!LayoutPolicy.wideDevice(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp)
     private fun ensureWatchPage(){
         if(::playerFrame.isInitialized)return
         buildWatchPage();renderRecent()
@@ -293,7 +312,7 @@ class MainActivity:ComponentActivity(){
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
         video=PlayerView(this).apply{useController=false;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
-        idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xff202e35.toInt(),MobileUi.surface,0xff11171e.toInt()));setPadding(dp(16),dp(12),dp(16),dp(12))}
+        idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,if(MobileUi.dark)intArrayOf(0xff202e35.toInt(),MobileUi.surface,0xff11171e.toInt())else intArrayOf(0xffd7efe8.toInt(),MobileUi.surface,MobileUi.raised));setPadding(dp(16),dp(12),dp(16),dp(12))}
         val symbol=ui.icon(R.drawable.ic_nav_live,MobileUi.accent)
         idleStage.addView(symbol,LinearLayout.LayoutParams(dp(48),dp(42)))
         idleStage.addView(ui.gap(10))
@@ -350,10 +369,40 @@ class MainActivity:ComponentActivity(){
         recentSection=column();watchPage.addView(recentSection)
     }
     private fun portraitVideoHeight():Int{
-        val w=(resources.displayMetrics.widthPixels-dp(28)).coerceAtLeast(dp(200))
-        val cap=(resources.displayMetrics.heightPixels*0.52f).toInt().coerceIn(dp(230),dp(420))
+        val available=(resources.displayMetrics.widthPixels-dp(28)).coerceAtLeast(dp(200))
+        val w=if(splitWatch)(available*0.64f).toInt()else available
+        val cap=(resources.displayMetrics.heightPixels*(if(splitWatch)0.68f else 0.52f)).toInt().coerceIn(dp(230),dp(if(splitWatch)580 else 420))
         return (w/videoRatio.coerceIn(0.55f,2.4f)).toInt().coerceIn(dp(180),cap)
     }
+    private fun configureWatchColumns(full:Boolean){
+        val split=LayoutPolicy.splitWatch(resources.configuration.screenWidthDp,full)
+        if(split==splitWatch)return
+        splitWatch=split
+        fun detach(v:View){(v.parent as? ViewGroup)?.removeView(v)}
+        val gap=watchSpacing.first()
+        listOf(playerFrame,playerInfo,gap,chatBox,recentSection).forEach(::detach)
+        watchPage.removeAllViews()
+        if(split){
+            watchPage.orientation=LinearLayout.HORIZONTAL;watchPage.gravity=Gravity.TOP
+            val left=column();val right=column()
+            left.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()));left.addView(playerInfo)
+            right.addView(chatBox);right.addView(gap);right.addView(recentSection)
+            splitEmpty=ui.card(16).apply{
+                addView(ui.label("实时互动",18f,MobileUi.text,true));addView(ui.gap(8))
+                addView(ui.label("打开直播后可查看弹幕与最近观看。",13f,MobileUi.muted))
+            }
+            right.addView(splitEmpty);splitLeft=left;splitRight=right
+            watchPage.addView(left,LinearLayout.LayoutParams(0,-2,1.8f))
+            watchPage.addView(right,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(16)})
+        }else{
+            splitLeft=null;splitRight=null;splitEmpty=null
+            watchPage.orientation=LinearLayout.VERTICAL
+            watchPage.addView(playerFrame,LinearLayout.LayoutParams(-1,portraitVideoHeight()))
+            watchPage.addView(playerInfo);watchPage.addView(gap);watchPage.addView(chatBox);watchPage.addView(recentSection)
+        }
+        refreshSplitEmpty()
+    }
+    private fun refreshSplitEmpty(){splitEmpty?.visibility=if(!chatEnabled&&recentRooms.isEmpty())View.VISIBLE else View.GONE}
     private fun ensureRoomEntry(){
         if(::input.isInitialized)return
         buildRoomEntry()
@@ -423,32 +472,32 @@ class MainActivity:ComponentActivity(){
             background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0xc9000000.toInt(),0x00000000))
             setPadding(dp(6),dp(4),dp(6),dp(10));visibility=View.GONE
         }
-        overlayTop.addView(ui.iconButton(R.drawable.ic_back,"返回"){if(wide)rotate()else selectTab(1)},LinearLayout.LayoutParams(dp(44),dp(44)))
+        overlayTop.addView(ui.iconButton(R.drawable.ic_back,"返回",Color.WHITE,MobileUi.videoControl){if(wide)rotate()else selectTab(1)},LinearLayout.LayoutParams(dp(44),dp(44)))
         overlayTitle=ui.label("",13f,Color.WHITE,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
         val heading=column().apply{addView(overlayTitle);addView(ui.gap(3))}
         overlayDetails=ui.label("",11f,0xffdce3e8.toInt()).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
         heading.addView(overlayDetails)
         overlayTop.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
-        overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏"){current?.let{toggleFavorite(it)}}
+        overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏",Color.WHITE,MobileUi.videoControl){current?.let{toggleFavorite(it)}}
         overlayTop.addView(overlayFavorite,LinearLayout.LayoutParams(dp(44),dp(44)))
         playerFrame.addView(overlayTop,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
         overlayBottom=row().apply{
             background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,intArrayOf(0xe0000000.toInt(),0x00000000))
             setPadding(dp(8),dp(10),dp(8),dp(5));visibility=View.GONE
         }
-        overlayPlay=ui.iconButton(R.drawable.ic_play,"播放 / 暂停"){player?.let{if(it.playWhenReady)it.pause()else it.play()};showOverlay()}
+        overlayPlay=ui.iconButton(R.drawable.ic_play,"播放 / 暂停",Color.WHITE,MobileUi.videoControl){player?.let{if(it.playWhenReady)it.pause()else it.play()};showOverlay()}
         overlayBottom.addView(overlayPlay,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayMute=ui.iconButton(R.drawable.ic_volume,"静音 / 恢复"){toggleMute();showOverlay()}
+        overlayMute=ui.iconButton(R.drawable.ic_volume,"静音 / 恢复",Color.WHITE,MobileUi.videoControl){toggleMute();showOverlay()}
         overlayBottom.addView(overlayMute,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
         overlayBottom.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
-        overlayChat=ui.iconButton(R.drawable.ic_chat,"弹幕"){toggleChat();showOverlay()}
+        overlayChat=ui.iconButton(R.drawable.ic_chat,"弹幕",Color.WHITE,MobileUi.videoControl){toggleChat();showOverlay()}
         overlayBottom.addView(overlayChat,LinearLayout.LayoutParams(dp(44),dp(44)))
-        overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路"){choose()}
+        overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路",Color.WHITE,MobileUi.videoControl){choose()}
         overlayBottom.addView(overlayQuality,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
-        overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏"){rotate()}
+        overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏",Color.WHITE,MobileUi.videoControl){rotate()}
         overlayBottom.addView(overlayFull,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
         playerFrame.addView(overlayBottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
-        overlayLock=ui.iconButton(R.drawable.ic_unlock,"锁定全屏"){togglePlayerLock()}.apply{visibility=View.GONE}
+        overlayLock=ui.iconButton(R.drawable.ic_unlock,"锁定全屏",Color.WHITE,MobileUi.videoControl){togglePlayerLock()}.apply{visibility=View.GONE}
         playerFrame.addView(overlayLock,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER_VERTICAL or Gravity.START).apply{marginStart=dp(12)})
     }
     private fun updateOverlay(){
@@ -462,12 +511,12 @@ class MainActivity:ComponentActivity(){
         overlayDetails.text=listOf(clock,quality,protocol).filter{it.isNotBlank()}.joinToString(" · ")
         overlayLock.setImageResource(if(playerLocked)R.drawable.ic_lock else R.drawable.ic_unlock)
         overlayLock.contentDescription=if(playerLocked)"解除全屏锁定" else "锁定全屏"
-        overlayLock.setColorFilter(if(playerLocked)MobileUi.accent else MobileUi.text)
+        overlayLock.setColorFilter(if(playerLocked)MobileUi.videoAccent else Color.WHITE)
         overlayPlay.setImageResource(if(p?.playWhenReady==true)R.drawable.ic_pause else R.drawable.ic_play)
         overlayMute.setImageResource(if(playerVolume<=0.001f)R.drawable.ic_muted else R.drawable.ic_volume)
         overlayFull.setImageResource(if(wide)R.drawable.ic_collapse else R.drawable.ic_expand)
         overlayFull.contentDescription=if(wide)"退出全屏" else "全屏"
-        overlayChat.setColorFilter(if(chatEnabled)MobileUi.accent else MobileUi.text)
+        overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else Color.WHITE)
         overlayQuality.isEnabled=result!=null
         overlayQuality.alpha=if(result!=null)1f else 0.4f
         updateFavoriteAction()
@@ -592,7 +641,7 @@ class MainActivity:ComponentActivity(){
         val saved=current?.let{favoritesController.contains(it)}==true
         val id=if(saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite
         ui.updateAction(favoriteAction,id,if(saved)"已收藏" else "收藏",if(saved)MobileUi.accent else MobileUi.text)
-        overlayFavorite.setImageResource(id);overlayFavorite.setColorFilter(if(saved)MobileUi.accent else MobileUi.text)
+        overlayFavorite.setImageResource(id);overlayFavorite.setColorFilter(if(saved)MobileUi.videoAccent else Color.WHITE)
         overlayFavorite.contentDescription=if(saved)"取消收藏" else "收藏直播间"
     }
     private fun rememberRoom(room:Room,title:String){
@@ -606,7 +655,7 @@ class MainActivity:ComponentActivity(){
     private fun renderRecent(){
         if(!::recentSection.isInitialized)return
         recentSection.removeAllViews()
-        if(recentRooms.isEmpty()){recentSection.visibility=View.GONE;return}
+        if(recentRooms.isEmpty()){recentSection.visibility=View.GONE;refreshSplitEmpty();return}
         val h=row()
         h.addView(ui.label("继续观看",17f,MobileUi.text,true),LinearLayout.LayoutParams(0,-2,1f))
         h.addView(ui.button("观看记录",compact=true){showRecentRooms()})
@@ -622,7 +671,7 @@ class MainActivity:ComponentActivity(){
             card.setOnClickListener{open(recent.room)};card.isFocusable=true
             recentSection.addView(card);recentSection.addView(ui.gap(7))
         }
-        recentSection.visibility=if(wide||isInPictureInPictureMode)View.GONE else View.VISIBLE
+        recentSection.visibility=if(wide||isInPictureInPictureMode)View.GONE else View.VISIBLE;refreshSplitEmpty()
     }
     private fun showRecentRooms(){
         if(recentRooms.isEmpty()){status.text="暂无观看记录";return}
@@ -637,6 +686,7 @@ class MainActivity:ComponentActivity(){
             val controller=SettingsController(settingsPage,ui,packageManager.getPackageInfo(packageName,0).versionName.orEmpty(),{checkUpdate()},{runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(UpdateChecker.RELEASES)))}})
             settingsController=controller
             fun entry(title:String,desc:String,summary:(()->String)?=null,action:()->Unit)=SettingsController.Entry(title,desc,summary,action)
+            controller.group("外观",listOf(entry("主题","跟随系统、深色、浅色",{ThemeSettings.mode(this).label}){themeMenu()}))
             controller.group("观看体验",listOf(
                 entry("弹幕设置","字号、透明度、显示区域、屏蔽词",{danmakuOptions.fontSp.toString()+"sp"}){danmakuSettings()},
                 entry("高清解码","H.265 HLS / FLV 实验兼容",{
@@ -669,6 +719,14 @@ class MainActivity:ComponentActivity(){
         }
         settingsController?.refresh()
         refreshLoginStatus(false)
+    }
+    private fun themeMenu(){
+        val modes=ThemeMode.entries
+        ui.chooseSheet("应用主题",modes.map{it.label},ThemeSettings.mode(this).ordinal){i->
+            if(modes[i]!=ThemeSettings.mode(this)){
+                ThemeSettings.save(this,modes[i]);entryDialog?.dismiss();ui.dismissSheet();recreate()
+            }
+        }
     }
     private fun refreshLoginStatus(force:Boolean,after:(()->Unit)?=null){
         loginRefreshTask?.cancel(true)
@@ -739,6 +797,7 @@ class MainActivity:ComponentActivity(){
         lower.visibility=if(!full&&selectedTab==2)View.VISIBLE else View.GONE
         settingsPage.visibility=if(!full&&selectedTab==3)View.VISIBLE else View.GONE
         if(::playerFrame.isInitialized){
+        configureWatchColumns(full)
         playerInfo.visibility=if(full)View.GONE else View.VISIBLE
         playerTitle.visibility=if(wide)View.GONE else View.VISIBLE
         playerMeta.visibility=if(wide)View.GONE else View.VISIBLE
@@ -763,10 +822,11 @@ class MainActivity:ComponentActivity(){
         val insets=WindowCompat.getInsetsController(window,root)
         insets.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if(wide&&!pip)insets.hide(WindowInsetsCompat.Type.systemBars())else insets.show(WindowInsetsCompat.Type.systemBars())
+        ScreenInsets.appearance(this,shell,full);ViewCompat.requestApplyInsets(shell)
         navItems.forEach{(tab,icon,caption)->
             val active=tab.tag==selectedTab
             tab.background=ui.ripple(Color.TRANSPARENT,15)
-            icon.background=ui.shape(if(active)0xff214039.toInt() else Color.TRANSPARENT,18)
+            icon.background=ui.shape(if(active)MobileUi.navSelected else Color.TRANSPARENT,18)
             icon.setColorFilter(if(active)MobileUi.accent else MobileUi.muted)
             caption.setTextColor(if(active)MobileUi.accent else MobileUi.muted);tab.isSelected=active
         }
@@ -778,7 +838,7 @@ class MainActivity:ComponentActivity(){
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
         discoveryController?.onWidthChanged()
-        if(!isInPictureInPictureMode){wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;if(wide&&selectedTab!=0){selectTab(0);return}}
+        if(!isInPictureInPictureMode){wide=explicitFullscreen||autoFullscreen(newConfig);if(wide&&selectedTab!=0){selectTab(0);return}}
         applyPageLayout()
     }
     override fun onNewIntent(intent:Intent){
@@ -794,6 +854,7 @@ class MainActivity:ComponentActivity(){
             return
         }
         if(intent?.action==Intent.ACTION_SEND){
+            intent.action=null
             val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             if(text.isNotBlank()){
                 ensureRoomEntry()
@@ -842,7 +903,7 @@ class MainActivity:ComponentActivity(){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if(inPictureInPictureMode){
             if(selectedTab!=0)selectTab(0);danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
-        }else wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE
+        }else wide=explicitFullscreen||autoFullscreen(newConfig)
         applyPageLayout()
     }
     private fun toggleChat(){
@@ -852,7 +913,7 @@ class MainActivity:ComponentActivity(){
             status.text="原生弹幕目前支持B站、斗鱼、虎牙和抖音；小红书请使用官方网页"
             return
         }
-        chatEnabled=true;updateChatAction();startChat(room)
+        chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(room)
     }
     private fun startChat(room:Room){
         clearChat()
@@ -873,8 +934,8 @@ class MainActivity:ComponentActivity(){
         ++chatGeneration;chat?.close();chat=null
         chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();if(::danmakuView.isInitialized)danmakuView.clearMessages()
     }
-    private fun stopChat(){chatEnabled=false;clearChat();if(::chatBox.isInitialized)chatBox.visibility=View.GONE;if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE;updateChatAction()}
-    private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.accent else MobileUi.text)}
+    private fun stopChat(){chatEnabled=false;refreshSplitEmpty();clearChat();if(::chatBox.isInitialized)chatBox.visibility=View.GONE;if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE;updateChatAction()}
+    private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else Color.WHITE)}
     private fun loadDanmakuOptions():DanmakuOptions{
         val prefs=getPreferences(MODE_PRIVATE)
         return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
@@ -1256,8 +1317,9 @@ class MainActivity:ComponentActivity(){
     }
     private fun rotate(){
         if(playerLocked){togglePlayerLock();return}
-        selectTab(0);wide=!wide
-        requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        selectTab(0);wide=!wide;explicitFullscreen=wide
+        val config=resources.configuration
+        requestedOrientation=if(LayoutPolicy.wideDevice(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp))ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         applyPageLayout()
     }
     override fun onStart(){
