@@ -1,6 +1,8 @@
 package io.github.dustweb.yourownlive
 
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.TimeUnit
+import java.io.InterruptedIOException
 
 /** Bounded, short-lived in-memory cache; duplicate room lookups share a load. */
 class TimedCache<K:Any,V:Any>(private val capacity:Int,private val clock:()->Long={System.nanoTime()/1_000_000L}){
@@ -25,11 +27,15 @@ class TimedCache<K:Any,V:Any>(private val capacity:Int,private val clock:()->Lon
         require(ttl>0)
         if(!refresh)get(key)?.let{return it}
         val lock=locks[(key.hashCode() and Int.MAX_VALUE)%locks.size]
-        lock.lockInterruptibly()
+        val remaining=NetworkScope.remainingNanos()
+        if(remaining==Long.MAX_VALUE)lock.lockInterruptibly()
+        else if(!lock.tryLock(remaining,TimeUnit.NANOSECONDS))throw InterruptedIOException("房间信息查询超时")
         try{
             if(!refresh)get(key)?.let{return it}
             val current=version()
+            NetworkScope.checkDeadline()
             val value=loader()
+            NetworkScope.checkDeadline()
             if(accept(value))put(key,value,ttl,current)
             return value
         }finally{lock.unlock()}

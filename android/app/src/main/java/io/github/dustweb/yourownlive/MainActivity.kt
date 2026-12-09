@@ -141,7 +141,7 @@ class MainActivity:Activity(){
     private val roomStates=mutableMapOf<Room,LiveResolver.RoomStatus>()
     private var refreshing=false
     private var statusTicket=0
-    private var refreshTask:Future<*>?=null
+    private val statusRefresh=StatusRefresh()
     private lateinit var refreshButton:Button
     private fun flushChat(ticket:Int){
         if(ticket!=chatGeneration||!chatEnabled||isDestroyed)return
@@ -792,37 +792,25 @@ class MainActivity:Activity(){
         refreshing=true;refreshButton.isEnabled=false
         val ticket=++statusTicket
         val snapshot=favorites.toList()
-        refreshTask=NetworkScope.submit(statusExecutor){
-            val pending=ArrayList<Pair<Room,LiveResolver.RoomStatus>>()
-            var done=0
-            var last=SystemClock.elapsedRealtime()
-            fun publish(finished:Boolean){
-                val batch=pending.toList();pending.clear()
-                val count=done
-                runOnUiThread{
-                    if(ticket!=statusTicket||isDestroyed)return@runOnUiThread
-                    val before=favoriteItems()
-                    var updated=before
-                    for((r,state) in batch){
-                        if(r !in favorites)continue
-                        roomStates[r]=state
-                        if(r.platform==Platform.XIAOHONGSHU)updated=FavoriteStore.updateXhsHost(updated,r,state.hostId,false)
-                    }
-                    if(updated!=before){replaceFavorites(updated);save()}
-                    render()
-                    refreshButton.text=if(finished)"刷新开播" else count.toString()+"/"+snapshot.size
-                    if(finished){refreshing=false;refreshButton.isEnabled=true}
-                }
+        val started=SystemClock.elapsedRealtime()
+        statusRefresh.start(snapshot){batch,done,total,finished->
+            if(ticket!=statusTicket||isDestroyed)return@start
+            val before=favoriteItems();var updated=before
+            for((r,state) in batch){
+                if(r !in favorites)continue
+                val old=roomStates[r]
+                // Never manufacture an offline state from a failed lookup.
+                roomStates[r]=if(state.live==null)state.copy(title=state.title.ifBlank{old?.title.orEmpty()},hostId=state.hostId.ifBlank{old?.hostId.orEmpty()}) else state
+                if(r.platform==Platform.XIAOHONGSHU)updated=FavoriteStore.updateXhsHost(updated,r,state.hostId,false)
             }
-            for(r in snapshot){
-                if(Thread.currentThread().isInterrupted)break
-                val state=runCatching{LiveResolver.roomStatus(r)}.getOrDefault(LiveResolver.RoomStatus("",null))
-                if(Thread.currentThread().isInterrupted)break
-                pending.add(r to state);done++
-                val now=SystemClock.elapsedRealtime()
-                if(pending.size>=6||now-last>=800){publish(false);last=now}
+            if(updated!=before){replaceFavorites(updated);save()}
+            render()
+            refreshButton.text=if(finished)"刷新开播" else done.toString()+"/"+total
+            if(finished){
+                refreshing=false;refreshButton.isEnabled=true
+                val unknown=snapshot.count{roomStates[it]?.live==null}
+                status.text="已刷新 "+total+" 个房间 · "+((SystemClock.elapsedRealtime()-started)/1000.0).let{String.format(java.util.Locale.ROOT,"%.1f",it)}+"秒"+if(unknown>0)" · "+unknown+" 个状态未知" else ""
             }
-            publish(true)
         }
     }
     private fun loadDanmakuOptions():DanmakuOptions{
@@ -1571,6 +1559,6 @@ class MainActivity:Activity(){
         if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
         resolving=false;refreshMini()
     }
-    override fun onStop(){super.onStop();cancelDiscovery();if(isInPictureInPictureMode){stopChat();updateChatAction();return};stopChat();updateChatAction();++statusTicket;refreshTask?.cancel(true);refreshing=false;refreshButton.isEnabled=true;refreshButton.text="刷新开播";++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
-    override fun onDestroy(){entryDialog?.dismiss();chatHandler.removeCallbacks(hideOverlay);chatHandler.removeCallbacks(filterRefresh);cancelDiscovery();covers.close();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;refreshTask?.cancel(true);statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onStop(){super.onStop();cancelDiscovery();if(isInPictureInPictureMode){stopChat();updateChatAction();return};stopChat();updateChatAction();++statusTicket;statusRefresh.cancel();refreshing=false;refreshButton.isEnabled=true;refreshButton.text="刷新开播";++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();status.text="已停止播放，点击重连恢复"}
+    override fun onDestroy(){entryDialog?.dismiss();chatHandler.removeCallbacks(hideOverlay);chatHandler.removeCallbacks(filterRefresh);cancelDiscovery();covers.close();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;statusRefresh.close();statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
 }

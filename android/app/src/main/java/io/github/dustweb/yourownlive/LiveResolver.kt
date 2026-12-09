@@ -48,7 +48,7 @@ object LiveResolver {
     internal fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20").replace("%7E","~")
     private fun get(url:String,ref:String,ua:String=UA):String{
         val request=Request.Builder().url(url).header("Referer",ref).header("User-Agent",ua).build()
-        return api18.scopedCall(request).execute().use{
+        return (if(NetworkScope.remainingNanos()!=Long.MAX_VALUE)api5 else api18).scopedCall(request).execute().use{
             check(it.isSuccessful){"平台返回 HTTP "+it.code}
             readText(it)
         }
@@ -139,7 +139,7 @@ object LiveResolver {
         return when(r.platform){
             Platform.BILIBILI->{
                 val d=biliRoomInfo(r)
-                RoomStatus(d.optString("title"),if(d.has("live_status"))d.optInt("live_status")==1 else null)
+                RoomStatus(d.optString("title"),when(d.optInt("live_status",-1)){1->true;0,2->false;else->null})
             }
             Platform.HUYA->{
                 val d=huyaProfile(huyaRoomId(r.id))
@@ -147,11 +147,11 @@ object LiveResolver {
             }
             Platform.DOUYU->{
                 val d=douyuInfo(r)
-                RoomStatus(d.optString("nickname"),if(d.has("show_status"))d.optInt("show_status")==1 else null)
+                RoomStatus(d.optString("nickname"),when(d.optInt("show_status",-1)){1->true;2,0->false;else->null})
             }
             Platform.DOUYIN->{
                 val d=douyinRoom(r)
-                RoomStatus(d.optString("title"),if(d.has("status"))d.optInt("status")==2 else null)
+                RoomStatus(d.optString("title"),when(d.optInt("status",-1)){2->true;4->false;else->null})
             }
             Platform.XIAOHONGSHU->XiaohongshuResolver.status(r)
             Platform.DIRECT->RoomStatus("",null)
