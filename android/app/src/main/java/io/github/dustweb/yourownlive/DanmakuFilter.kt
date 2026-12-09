@@ -22,7 +22,7 @@ internal class DanmakuFilter(blocked:String){
         return plain.none{bounded.contains(it,true)}&&patterns.none{it.containsMatchIn(bounded)}
     }
     companion object{
-        private fun split(input:String):List<String>{
+        internal fun split(input:String):List<String>{
             val result=ArrayList<String>()
             val part=StringBuilder()
             var regex=false

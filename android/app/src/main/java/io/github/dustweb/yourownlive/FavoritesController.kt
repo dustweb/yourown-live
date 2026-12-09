@@ -62,6 +62,11 @@ internal class FavoritesController(
             .onSuccess{items=it.toList()}.onFailure{onMessage("旧收藏读取失败，原数据仍保留")}
         render()
     }
+    fun snapshot():List<Favorite> = items.toList()
+    fun mergeSync(incoming:List<Favorite>){
+        val merged=FavoriteStore.merge(items,incoming)
+        if(merged!=items)replace(merged,true)
+    }
     fun contains(room:Room)=items.any{it.room==room}
     fun add(room:Room,hostHint:String="",notifyOnLive:Boolean=false){
         when{

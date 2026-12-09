@@ -110,6 +110,13 @@ class MainActivity:ComponentActivity(){
         get()=chatController.chatResumeRoom
         set(value){chatController.chatResumeRoom=value}
     private val danmakuOptions get()=chatController.danmakuOptions
+    private val webDavDelegate=lazy{
+        WebDavController(this,ui,workers.io,
+            {WebDavSnapshot(favoritesController.snapshot(),danmakuOptions.blocked)},
+            {merged->favoritesController.mergeSync(merged.favorites);chatController.updateBlocked(merged.blocked)},
+            {message->status.text=message})
+    }
+    private val webDavController by webDavDelegate
     private var inputRequest=0
     private var shortTask:Future<*>?=null
     private lateinit var controls:LinearLayout
@@ -571,6 +578,7 @@ class MainActivity:ComponentActivity(){
                 entry("官方平台网页","直接进入各平台直播入口"){officialMenu()},
                 entry("开播提醒","为指定收藏主播启用后台查询",{if(LiveReminders.enabled(this))"已开启" else "关闭"}){reminderMenu()},
                 entry("收藏备份","JSON 导入导出，保留备注与分组"){backupMenu()},
+                entry("WebDAV 同步","HTTPS 手动同步收藏与弹幕屏蔽规则"){webDavController.show()},
                 entry("最近观看","重新打开最近浏览的直播间"){showRecentRooms()},
                 entry("观看统计","查看累计观看时长"){showHistory()}
             ))
@@ -1089,5 +1097,5 @@ class MainActivity:ComponentActivity(){
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }
