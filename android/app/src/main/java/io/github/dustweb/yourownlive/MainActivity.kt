@@ -52,13 +52,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class MainActivity:Activity(){
-    private val executor=Executors.newSingleThreadExecutor()
-    private val updateExecutor=Executors.newSingleThreadExecutor()
+    private val workers=AppExecutors()
+    private val executor=workers.playback
+    private val updateExecutor=workers.io
     private var checkingUpdate=false
     private var downloadingUpdate=false
     private var updateTask:Future<*>?=null
@@ -66,11 +66,8 @@ class MainActivity:Activity(){
     private lateinit var playerFrame:FrameLayout
     private lateinit var danmakuView:DanmakuView
     private var danmakuOptions=DanmakuOptions()
-    private val discoveryExecutor=Executors.newFixedThreadPool(4)
-    private val discoveryTasks=ArrayList<Future<*>>()
-    private var discoveryGeneration=0
+    private var discoveryController:DiscoveryController?=null
     private val ui=MobileUi(this)
-    private val covers by lazy{CoverLoader(this)}
     private var selectedTab=1
     private var entryDialog:Dialog?=null
     private lateinit var entryFeedback:TextView
@@ -106,18 +103,6 @@ class MainActivity:Activity(){
     private val hideOverlay=Runnable{setOverlayVisible(false)}
     private var videoRatio=16f/9f
     private var rememberedVolume=1f
-    private lateinit var discoveryGrid:GridView
-    private lateinit var discoveryEmpty:LinearLayout
-    private lateinit var discoveryEmptyTitle:TextView
-    private lateinit var discoveryEmptyDetail:TextView
-    private lateinit var discoveryProgress:ProgressBar
-    private lateinit var discoveryRetry:Button
-    private var discoveryHasMore=false
-    private var discoveryBuilt=false
-    private var discoveryLoading=false
-    private var discoveryLoaded=false
-    private var discoverFetch:((Boolean)->Unit)?=null
-    private var discoverCancel:(()->Unit)?=null
     private lateinit var header:LinearLayout
     private lateinit var navBar:LinearLayout
     private lateinit var headerTitle:TextView
@@ -154,7 +139,7 @@ class MainActivity:Activity(){
     private lateinit var chatText:TextView
     private lateinit var chatStatus:TextView
     private lateinit var chatToggle:Button
-    private val statusExecutor=Executors.newSingleThreadExecutor()
+    private val statusExecutor=workers.storage
     private val roomStates=mutableMapOf<Room,LiveResolver.RoomStatus>()
     private var refreshing=false
     private var statusTicket=0
@@ -618,9 +603,9 @@ class MainActivity:Activity(){
     private fun toggleFavorite(room:Room){
         if(room in favorites){
             AlertDialog.Builder(this).setTitle("取消收藏？").setMessage(favoriteDetails[room]?.alias?.ifBlank{room.id}?:room.id)
-                .setPositiveButton("取消收藏"){_,_->favorites.remove(room);favoriteDetails.remove(room);save();render();discoveryAdapter?.notifyDataSetChanged();updateFavoriteAction();status.text="已取消收藏"}
+                .setPositiveButton("取消收藏"){_,_->favorites.remove(room);favoriteDetails.remove(room);save();render();discoveryController?.favoritesChanged();updateFavoriteAction();status.text="已取消收藏"}
                 .setNegativeButton("保留",null).show()
-        }else{favoriteRoom(room);discoveryAdapter?.notifyDataSetChanged();updateFavoriteAction()}
+        }else{favoriteRoom(room);discoveryController?.favoritesChanged();updateFavoriteAction()}
     }
     private fun updateFavoriteAction(){
         if(!::favoriteAction.isInitialized||!::overlayFavorite.isInitialized)return
@@ -763,13 +748,12 @@ class MainActivity:Activity(){
     }
     private fun selectTab(index:Int){
         if(index !in 0..3)return
-        if(selectedTab==1&&index!=1)cancelDiscovery()
+        if(selectedTab==1&&index!=1)discoveryController?.hide()
         selectedTab=index
         clearNotice()
-        if(index==1&&!discoveryBuilt)buildDiscoveryPage()
+        if(index==1&&discoveryController==null)discoveryController=DiscoveryController(this,discoveryPage,ui,workers.io,{open(it)},{p,q->openOfficial(p,q)},{it in favorites},{toggleFavorite(it)})
         applyPageLayout()
-        if(index==1&&!discoveryLoaded&&!discoveryLoading)discoverFetch?.invoke(true)
-        if(index==1){discoveryGrid.numColumns=(resources.configuration.screenWidthDp/180).coerceIn(2,4);discoveryAdapter?.notifyDataSetChanged()}
+        if(index==1)discoveryController?.show()
         if(index==2)render()
         if(index!=0)setOverlayVisible(false)
         player?.let{
@@ -827,6 +811,7 @@ class MainActivity:Activity(){
     }
     override fun onConfigurationChanged(newConfig:Configuration){
         super.onConfigurationChanged(newConfig)
+        discoveryController?.onWidthChanged()
         if(!isInPictureInPictureMode){wide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;if(wide&&selectedTab!=0){selectTab(0);return}}
         applyPageLayout()
     }
@@ -1115,209 +1100,6 @@ class MainActivity:Activity(){
             danmakuView.options=danmakuOptions
             danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
         }.setNegativeButton("取消",null).show()
-    }
-    private data class DiscoverTile(val platform:Platform,val room:DiscoverRoom?,val title:String,val subtitle:String,val keyword:String="")
-    private data class DiscoverHolder(val image:ImageView,val badge:TextView,val title:TextView,val subtitle:TextView,val action:ImageButton,val webMark:TextView)
-    private var discoveryAdapter:DiscoverAdapter?=null
-    private inner class DiscoverAdapter:BaseAdapter(){
-        private var items:List<DiscoverTile> = emptyList()
-        fun submit(next:List<DiscoverTile>){if(items==next)return;items=next.toList();notifyDataSetChanged()}
-        override fun getCount()=items.size
-        override fun getItem(position:Int)=items[position]
-        override fun getItemId(position:Int)=position.toLong()
-        override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
-            val v=convertView as? LinearLayout?:column().apply{
-                background=ui.ripple(MobileUi.surface,15);clipToOutline=true
-                val frame=AspectCover(this@MainActivity).apply{background=ui.shape(MobileUi.raised,0)}
-                val cover=ImageView(this@MainActivity)
-                frame.addView(cover,FrameLayout.LayoutParams(-1,-1))
-                val badge=ui.label("",10f,Color.WHITE,true).apply{setPadding(dp(8),dp(5),dp(8),dp(5))}
-                frame.addView(badge,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply{setMargins(dp(7),dp(7),0,0)})
-                val action=ui.iconButton(R.drawable.ic_nav_favorite,"收藏直播间",Color.WHITE,0xbc101318.toInt()){}
-                frame.addView(action,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.TOP or Gravity.END).apply{setMargins(0,dp(3),dp(3),0)})
-                val webMark=ui.label("官方网页  ›",11f,MobileUi.accent,true).apply{setPadding(dp(8),dp(5),dp(8),dp(5));background=ui.shape(0xe6101318.toInt(),8)}
-                frame.addView(webMark,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,dp(7),dp(7))})
-                addView(frame,LinearLayout.LayoutParams(-1,-2))
-                val content=column().apply{setPadding(dp(9),dp(8),dp(9),dp(9))}
-                val title=ui.label("",14f,MobileUi.text,true).apply{maxLines=2;minLines=2;ellipsize=TextUtils.TruncateAt.END}
-                val sub=ui.label("",12f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-                content.addView(title);content.addView(ui.gap(4));content.addView(sub)
-                addView(content)
-                tag=DiscoverHolder(cover,badge,title,sub,action,webMark)
-            }
-            val h=v.tag as DiscoverHolder;val tile=getItem(position)
-            h.badge.text=tile.platform.label
-            h.badge.background=ui.shape(0xe6101318.toInt(),8)
-            h.badge.setTextColor(MobileUi.platformColor(tile.platform))
-            h.title.text=tile.title;h.subtitle.text=tile.subtitle
-            covers.bind(h.image,tile.room?.cover.orEmpty(),tile.platform)
-            val room=tile.room
-            val saved=room?.room?.let{it in favorites}==true
-            h.action.visibility=if(room==null)View.GONE else View.VISIBLE
-            h.webMark.visibility=if(room==null)View.VISIBLE else View.GONE
-            h.action.setImageResource(if(saved)R.drawable.ic_bookmark_filled else R.drawable.ic_nav_favorite)
-            h.action.setColorFilter(if(saved)MobileUi.accent else Color.WHITE)
-            h.action.contentDescription=if(saved)"取消收藏" else "收藏直播间"
-            h.action.setOnClickListener{room?.let{toggleFavorite(it.room)}}
-            v.setOnClickListener{if(room==null)openOfficial(tile.platform,tile.keyword)else open(room.room)}
-            v.isClickable=true;v.isFocusable=true
-            return v
-        }
-    }
-    private fun discover(){selectTab(1)}
-    private fun cancelDiscovery(){
-        ++discoveryGeneration;discoveryTasks.forEach{it.cancel(true)};discoveryTasks.clear()
-        covers.cancelAll()
-        if(discoveryLoading){discoveryLoading=false;discoverCancel?.invoke()}
-    }
-    private fun buildDiscoveryPage(){
-        if(discoveryBuilt)return
-        discoveryBuilt=true
-        discoveryPage.addView(ui.gap(1))
-        val keyword=ui.field(EditText(this).apply{hint="搜索主播、直播标题";isSingleLine=true;imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH}).apply{val icon=getDrawable(R.drawable.ic_search)?.mutate();icon?.setTint(MobileUi.muted);icon?.setBounds(0,0,dp(18),dp(18));setCompoundDrawables(icon,null,null,null);compoundDrawablePadding=dp(9)}
-        val searchRow=row()
-        val searchBox=FrameLayout(this)
-        keyword.setPaddingRelative(dp(12),dp(10),dp(48),dp(10))
-        searchBox.addView(keyword,FrameLayout.LayoutParams(-1,-2))
-        val clear=ui.iconButton(R.drawable.ic_close,"清除搜索",MobileUi.muted,Color.TRANSPARENT){keyword.setText("");discoverFetch?.invoke(true)}.apply{visibility=View.GONE}
-        searchBox.addView(clear,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER_VERTICAL or Gravity.END))
-        keyword.addTextChangedListener(object:TextWatcher{
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){clear.visibility=if(s.isNullOrEmpty())View.GONE else View.VISIBLE}
-            override fun afterTextChanged(s:Editable?){}
-        })
-        searchRow.addView(searchBox,LinearLayout.LayoutParams(0,-2,1f))
-        val search=ui.iconButton(R.drawable.ic_search,"搜索直播",MobileUi.accentInk,MobileUi.accent){discoverFetch?.invoke(true)}
-        searchRow.addView(search,LinearLayout.LayoutParams(dp(46),dp(46)).apply{marginStart=dp(7)})
-        discoveryPage.addView(searchRow);discoveryPage.addView(ui.gap(6))
-        val platforms=Platform.entries.filter{it!=Platform.DIRECT}
-        val filterScroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
-        val filters=row()
-        filterScroll.addView(filters)
-        var platformIndex=0
-        val chips=ArrayList<Button>()
-        (listOf("全部平台")+platforms.map{it.label}).forEachIndexed{i,title->
-            val chip=ui.button(title,primary=i==0,compact=true){
-                platformIndex=i
-                chips.forEachIndexed{j,b->ui.styleButton(b,j==i)}
-                discoverFetch?.invoke(true)
-            }
-            chips.add(chip);filters.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
-        }
-        discoveryPage.addView(filterScroll);discoveryPage.addView(ui.gap(3))
-        val resultHeader=row()
-        val sectionTitle=ui.label("热门",13f,MobileUi.text,true)
-        resultHeader.addView(sectionTitle,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(8)})
-        val summary=ui.label("选择平台或搜索",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-        resultHeader.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
-        val refresh=ui.iconButton(R.drawable.ic_refresh,"刷新推荐",MobileUi.muted,Color.TRANSPARENT){discoverFetch?.invoke(true)}
-        resultHeader.addView(refresh,LinearLayout.LayoutParams(dp(44),dp(44)))
-        val more=ui.button("更多",compact=true){discoverFetch?.invoke(false)}.apply{isEnabled=false;visibility=View.GONE}
-        resultHeader.addView(more,LinearLayout.LayoutParams(-2,dp(44)))
-        discoveryPage.addView(resultHeader);discoveryPage.addView(ui.gap(4))
-        val tiles=ArrayList<DiscoverTile>()
-        val seen=HashSet<Room>()
-        val adapter=DiscoverAdapter();discoveryAdapter=adapter
-        discoveryGrid=GridView(this).apply{numColumns=(resources.configuration.screenWidthDp/180).coerceIn(2,4);horizontalSpacing=dp(9);verticalSpacing=dp(10);stretchMode=GridView.STRETCH_COLUMN_WIDTH;isVerticalScrollBarEnabled=false;setSelector(android.R.color.transparent);this.adapter=adapter;clipToPadding=false;setPadding(0,0,0,dp(10))}
-        val body=FrameLayout(this)
-        body.addView(discoveryGrid,FrameLayout.LayoutParams(-1,-1))
-        discoveryEmpty=column().apply{gravity=Gravity.CENTER;setPadding(dp(20),dp(16),dp(20),dp(16));setBackgroundColor(MobileUi.bg)}
-        val emptyIcon=ui.icon(R.drawable.ic_nav_discover,MobileUi.accent)
-        discoveryEmpty.addView(emptyIcon,LinearLayout.LayoutParams(dp(48),dp(48)))
-        discoveryEmpty.addView(ui.gap(14))
-        discoveryProgress=ProgressBar(this).apply{indeterminateTintList=ColorStateList.valueOf(MobileUi.accent);visibility=View.GONE}
-        discoveryEmpty.addView(discoveryProgress,LinearLayout.LayoutParams(dp(28),dp(28)))
-        discoveryEmptyTitle=ui.label("正在探索直播间",18f,MobileUi.text,true).apply{gravity=Gravity.CENTER}
-        discoveryEmpty.addView(discoveryEmptyTitle);discoveryEmpty.addView(ui.gap(8))
-        discoveryEmptyDetail=ui.label("正在连接直播平台",12f,MobileUi.muted).apply{gravity=Gravity.CENTER}
-        discoveryEmpty.addView(discoveryEmptyDetail);discoveryEmpty.addView(ui.gap(14))
-        discoveryRetry=ui.button("重新加载",primary=true){discoverFetch?.invoke(true)}
-        discoveryEmpty.addView(discoveryRetry)
-        body.addView(discoveryEmpty,FrameLayout.LayoutParams(-1,-1))
-        val swipe=SwipeRefreshLayout(this).apply{
-            setColorSchemeColors(MobileUi.accent)
-            setProgressBackgroundColorSchemeColor(MobileUi.surface)
-            addView(body,ViewGroup.LayoutParams(-1,-1))
-            setOnChildScrollUpCallback{_,_->discoveryGrid.canScrollVertically(-1)}
-            setOnRefreshListener{discoverFetch?.invoke(true)}
-        }
-        discoveryPage.addView(swipe,LinearLayout.LayoutParams(-1,0,1f))
-        discoveryGrid.setOnScrollListener(object:AbsListView.OnScrollListener{
-            override fun onScrollStateChanged(view:AbsListView?,scrollState:Int){
-                if(scrollState==AbsListView.OnScrollListener.SCROLL_STATE_IDLE&&discoveryHasMore&&!discoveryLoading&&adapter.count>8&&discoveryGrid.lastVisiblePosition>=adapter.count-2)discoverFetch?.invoke(false)
-            }
-            override fun onScroll(view:AbsListView?,firstVisibleItem:Int,visibleItemCount:Int,totalItemCount:Int){}
-        })
-        var page=1
-        var query=""
-        var selected=platforms
-        var remaining=0
-        var errors=0
-        var nativeResults=0
-        fun fetch(reset:Boolean){
-            if(!reset&&(discoveryLoading||page>=20||tiles.size>=200))return
-            val hadTiles=tiles.isNotEmpty()
-            cancelDiscovery()
-            swipe.isRefreshing=reset&&hadTiles
-            if(reset){
-                page=1;query=keyword.text.toString().trim().take(80);tiles.clear();seen.clear();adapter.submit(emptyList())
-                sectionTitle.text=if(query.isBlank())"热门" else "搜索"
-                discoveryEmpty.visibility=View.VISIBLE;discoveryEmptyTitle.text="正在加载直播间";discoveryEmptyDetail.text="正在向所选平台查询";discoveryProgress.visibility=View.VISIBLE;discoveryRetry.visibility=View.GONE
-                selected=if(platformIndex==0)platforms else listOf(platforms[platformIndex-1])
-                (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(keyword.windowToken,0)
-            }else page++
-            val ticket=++discoveryGeneration;val targetPage=page;val word=query
-            remaining=selected.size;errors=0;nativeResults=0;discoveryLoading=true;search.isEnabled=false;more.isEnabled=false;refresh.isEnabled=false;discoveryHasMore=false;more.visibility=View.GONE
-            summary.text="正在加载第 "+targetPage+" 页…"
-            fun publish(){
-                adapter.submit(tiles)
-                summary.text=if(remaining>0)"已加载 "+seen.size+" 个 · 查询中…" else "已加载 "+seen.size+" 个直播间"+if(errors>0)" · "+errors+" 个接口暂不可用" else ""
-                if(tiles.isNotEmpty())discoveryEmpty.visibility=View.GONE
-                if(remaining==0){
-                    discoveryLoading=false;discoveryLoaded=true;search.isEnabled=true;refresh.isEnabled=true;swipe.isRefreshing=false
-                    discoveryHasMore=page<20&&tiles.size<200&&nativeResults>0
-                    more.isEnabled=discoveryHasMore;more.visibility=if(discoveryHasMore)View.VISIBLE else View.GONE
-                    if(tiles.isEmpty()){
-                        discoveryEmpty.visibility=View.VISIBLE;discoveryProgress.visibility=View.GONE;discoveryRetry.visibility=View.VISIBLE
-                        discoveryEmptyTitle.text=if(errors>0)"暂时无法获取直播" else "暂未找到直播间"
-                        discoveryEmptyDetail.text=if(errors>0)"可刷新重试，或使用官方网页" else "试试其他平台或关键词"
-                    }
-                }
-            }
-            selected.forEach{p->
-                if(p==Platform.XIAOHONGSHU){
-                    if(reset)tiles.add(DiscoverTile(p,null,"小红书直播广场","官方网页 · 选择直播间",word))
-                    remaining--;publish()
-                    return@forEach
-                }
-                discoveryTasks.add(NetworkScope.submit(discoveryExecutor){
-                    if(Thread.currentThread().isInterrupted)return@submit
-                    val result=runCatching{Discovery.load(p,word,targetPage)}
-                    runOnUiThread{
-                        if(ticket!=discoveryGeneration||selectedTab!=1||isDestroyed)return@runOnUiThread
-                        result.onSuccess{rooms->
-                            nativeResults+=rooms.size
-                            for(room in rooms){
-                                if(tiles.size>=200)break
-                                if(seen.add(room.room))tiles.add(DiscoverTile(p,room,room.title.ifBlank{"直播间 "+room.room.id},room.anchor.ifBlank{room.room.id}))
-                            }
-                        }.onFailure{
-                            errors++
-                            if(tiles.none{it.platform==p&&it.room==null})tiles.add(DiscoverTile(p,null,p.label+" · 官方直播","原生接口暂不可用",word))
-                        }
-                        remaining--;publish()
-                    }
-                })
-            }
-        }
-        discoverFetch={reset->fetch(reset)}
-        discoverCancel={
-            search.isEnabled=true;refresh.isEnabled=true;swipe.isRefreshing=false;discoveryHasMore=page<20&&seen.isNotEmpty()&&tiles.size<200;more.isEnabled=discoveryHasMore;more.visibility=if(discoveryHasMore)View.VISIBLE else View.GONE
-            if(tiles.isEmpty()){discoveryEmpty.visibility=View.VISIBLE;discoveryProgress.visibility=View.GONE;discoveryRetry.visibility=View.VISIBLE;discoveryEmptyTitle.text="查询已暂停";discoveryEmptyDetail.text="点击重新加载继续查询"}
-            summary.text=if(tiles.isEmpty())"查询已暂停，点击搜索重新加载" else "已加载 "+seen.size+" 个房间"
-            discoveryLoaded=tiles.isNotEmpty()
-        }
-        keyword.setOnEditorActionListener{_,action,_->if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){fetch(true);true}else false}
     }
     private fun audioMenu(){
         AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
@@ -1798,6 +1580,7 @@ class MainActivity:Activity(){
     }
     override fun onStart(){
         super.onStart()
+        if(selectedTab==1)discoveryController?.show()
         val resume=suspended?:return
         suspended=null
         if(AudioService.active||isInPictureInPictureMode)return
@@ -1809,7 +1592,7 @@ class MainActivity:Activity(){
         }
     }
     override fun onStop(){
-        super.onStop();cancelDiscovery()
+        super.onStop();discoveryController?.hide()
         if(isInPictureInPictureMode){stopChat();updateChatAction();return}
         val resume=ResumeSnapshot(autoResumeAllowed&&(resolving||player?.playWhenReady==true)&&!AudioService.active,SystemClock.elapsedRealtime())
         stopChat();updateChatAction();++statusTicket;statusRefresh.cancel();refreshing=false
@@ -1818,5 +1601,5 @@ class MainActivity:Activity(){
         release();suspended=resume
         status.text=if(resume.shouldResume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){entryDialog?.dismiss();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);chatHandler.removeCallbacks(filterRefresh);cancelDiscovery();covers.close();discoveryExecutor.shutdownNow();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;statusRefresh.close();statusExecutor.shutdownNow();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();executor.shutdownNow();updateTask?.cancel(true);updateExecutor.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){entryDialog?.dismiss();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);chatHandler.removeCallbacks(filterRefresh);discoveryController?.close();chatHandler.removeCallbacks(watchTick);stopChat();++statusTicket;statusRefresh.close();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();updateTask?.cancel(true);workers.close();super.onDestroy()}
 }
