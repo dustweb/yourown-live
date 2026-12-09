@@ -1,0 +1,30 @@
+{
+  "status": 2,
+  "title": "fixture",
+  "stream_url": {
+    "live_core_sdk_data": {
+      "pull_data": {
+        "options": {
+          "qualities": [
+            {
+              "sdk_key": "hd",
+              "name": "高清",
+              "level": 2
+            },
+            {
+              "sdk_key": "origin",
+              "name": "原画",
+              "level": 3
+            },
+            {
+              "sdk_key": "disabled",
+              "disable": 1,
+              "level": 9
+            }
+          ]
+        },
+        "stream_data": "{\"data\":{\"hd\":{\"main\":{\"flv\":\"https://cdn.example.invalid/a.flv\",\"hls\":\"https://cdn.example.invalid/a.m3u8\",\"sdk_params\":\"{\\\"VCodec\\\":\\\"h264\\\"}\"}},\"origin\":{\"main\":{\"flv\":\"https://cdn.example.invalid/b.flv\",\"hls\":\"https://cdn.example.invalid/b.m3u8\",\"sdk_params\":\"{\\\"VCodec\\\":\\\"h265\\\"}\"}},\"disabled\":{\"main\":{\"flv\":\"https://cdn.example.invalid/disabled.flv\"}},\"ao\":{\"main\":{\"flv\":\"https://cdn.example.invalid/audio.flv\"}}}}"
+      }
+    }
+  }
+}

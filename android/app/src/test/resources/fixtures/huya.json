@@ -1,0 +1,39 @@
+{
+  "liveStatus": "ON",
+  "liveData": {
+    "introduction": "fixture"
+  },
+  "stream": {
+    "flv": {
+      "rateArray": [
+        {
+          "iCodecType": 0,
+          "iBitRate": 0,
+          "sDisplayName": "原画"
+        },
+        {
+          "iCodecType": 0,
+          "iBitRate": 2000,
+          "sDisplayName": "高清"
+        },
+        {
+          "iCodecType": 1,
+          "iBitRate": 8000,
+          "sDisplayName": "HEVC"
+        }
+      ]
+    },
+    "baseSteamInfoList": [
+      {
+        "sStreamName": "fixture-imgplus",
+        "sCdnType": "TEST",
+        "sFlvUrl": "https://cdn.example.invalid",
+        "sFlvUrlSuffix": "flv",
+        "sFlvAntiCode": "wsSecret=fixture",
+        "sHlsUrl": "https://cdn.example.invalid",
+        "sHlsUrlSuffix": "m3u8",
+        "sHlsAntiCode": "wsSecret=fixture"
+      }
+    ]
+  }
+}

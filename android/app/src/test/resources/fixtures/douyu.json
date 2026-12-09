@@ -1,0 +1,24 @@
+{
+  "rate": "0",
+  "rtmp_cdn": "a",
+  "rtmp_url": "https://cdn.example.invalid",
+  "rtmp_live": "room.flv?fixture=1",
+  "cdnsWithName": [
+    {
+      "cdn": "a"
+    },
+    {
+      "cdn": "b",
+      "name": "备线"
+    }
+  ],
+  "multirates": [
+    {
+      "rate": "0"
+    },
+    {
+      "rate": "2",
+      "name": "高清"
+    }
+  ]
+}

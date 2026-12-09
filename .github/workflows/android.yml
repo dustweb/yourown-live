@@ -48,6 +48,28 @@ jobs:
           name: android-release-unsigned
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
+      - name: Build R8 test variant
+        run: gradle -p android --no-daemon :app:assembleMinified
+      - name: Compare APK sizes
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          normal=Path("android/app/build/outputs/apk/release/app-release-unsigned.apk").stat().st_size
+          reduced=Path("android/app/build/outputs/apk/minified/app-minified-unsigned.apk").stat().st_size
+          report=f"Normal APK: {normal} bytes\nR8 candidate: {reduced} bytes\nReduction: {(1-reduced/normal)*100:.2f}%\n"
+          Path("r8-comparison.txt").write_text(report)
+          print(report)
+          PY
+      - name: Upload R8 candidate and mapping
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-r8-unsigned-test
+          path: |
+            android/app/build/outputs/apk/minified/app-minified-unsigned.apk
+            android/app/build/outputs/mapping/minified/
+            r8-comparison.txt
+          if-no-files-found: error
       - name: Upload tests
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,6 +88,10 @@ jobs:
         with:
           name: android-release-unsigned
           path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-r8-unsigned-test
+          path: r8
       - name: Sign with fixed certificate
         id: sign
         env:
@@ -91,23 +117,42 @@ jobs:
           version=re.search(r"versionName='([^']+)'",info).group(1)
           if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?",version): raise SystemExit("Invalid APK version")
           target=pathlib.Path("signed")/f"YourOwn-Live-Android-{version}.apk"
+          r8apk=next(pathlib.Path("r8").rglob("app-minified-unsigned.apk"))
+          r8info=subprocess.check_output([str(tools/"aapt"),"dump","badging",str(r8apk)],text=True)
+          if info.splitlines()[0]!=r8info.splitlines()[0]:
+              raise SystemExit("R8 candidate app identity/version mismatch")
+          r8target=pathlib.Path("signed-test")/f"YourOwn-Live-Android-{version}-R8-test.apk"
+          r8target.parent.mkdir(exist_ok=True)
           with tempfile.TemporaryDirectory() as d:
               key=pathlib.Path(d)/"key.p12"
               key.write_bytes(base64.b64decode(b["keystore"],validate=True))
               key.chmod(0o600)
               env=dict(os.environ,APK_PASS=b["password"])
-              subprocess.run([str(tools/"apksigner"),"sign","--ks",str(key),"--ks-type","PKCS12","--ks-key-alias",b["alias"],"--ks-pass","env:APK_PASS","--key-pass","env:APK_PASS","--out",str(target),str(apk)],env=env,check=True)
+              for src,dst in [(apk,target),(r8apk,r8target)]:
+                  subprocess.run([str(tools/"apksigner"),"sign","--ks",str(key),"--ks-type","PKCS12","--ks-key-alias",b["alias"],"--ks-pass","env:APK_PASS","--key-pass","env:APK_PASS","--out",str(dst),str(src)],env=env,check=True)
           verify=subprocess.check_output([str(tools/"apksigner"),"verify","--print-certs",str(target)],text=True)
           expected="fc29287b5025dbd7479b4eb6e8e8a7b659e5dced8451f78b05dfa3509834524d"
           actual=re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",verify)
           if not actual or actual.group(1).replace(":","").lower()!=expected:
               target.unlink(missing_ok=True)
               raise SystemExit("Signing certificate does not match the pinned identity")
+          r8verify=subprocess.check_output([str(tools/"apksigner"),"verify","--print-certs",str(r8target)],text=True)
+          r8cert=re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",r8verify)
+          if not r8cert or r8cert.group(1).replace(":","").lower()!=expected:
+              r8target.unlink(missing_ok=True)
+              raise SystemExit("R8 candidate certificate mismatch")
+          (r8target.parent/"SHA256SUMS.txt").write_text(f"{hashlib.sha256(r8target.read_bytes()).hexdigest()}  {r8target.name}\n")
           checksum=hashlib.sha256(target.read_bytes()).hexdigest()
           (target.parent/"SHA256SUMS.txt").write_text(f"{checksum}  {target.name}\n")
           with open(os.environ["GITHUB_OUTPUT"],"a") as out:
               out.write(f"ready=true\nversion={version}\n")
           PY
+      - name: Upload signed R8 test candidate (not Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-r8-signed-test
+          path: signed-test/
+          if-no-files-found: error
       - name: Publish version once
         if: steps.sign.outputs.ready == 'true'
         env:

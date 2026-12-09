@@ -106,13 +106,16 @@ object LiveResolver {
             val play=response.optJSONObject("data")?.optJSONObject("playurl_info")?.optJSONObject("playurl")?:continue
             if((play.optJSONArray("stream")?.length()?:0)>0){selected=play;break}
         }
-        val play=selected?:error(message)
+        return parseBiliPlay(data,selected?:error(message),headers,!forceAvc&&hevcHls(),!forceAvc&&hevcFlvEnabled())
+    }
+    internal fun parseBiliPlay(data:JSONObject,play:JSONObject,headers:Map<String,String>,allowHevcHls:Boolean,allowHevcFlv:Boolean):Resolved{
         val streams=mutableListOf<Pair<Int,Stream>>()
         for(st in items(play.optJSONArray("stream")))for(fmt in items(st.optJSONArray("format"))){
             val format=fmt.optString("format_name")
+            if(format !in setOf("flv","ts","fmp4"))continue
             for(c in items(fmt.optJSONArray("codec"))){
                 val codec=c.optString("codec_name")
-                if((codec!="avc"&&!(codec=="hevc"&&!forceAvc&&((format!="flv"&&hevcHls())||(format=="flv"&&hevcFlvEnabled()))))||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0||Regex("pq|hlg|2020",RegexOption.IGNORE_CASE).containsMatchIn(c.optJSONObject("video_color_info")?.optString("colorspace").orEmpty()))continue
+                if((codec!="avc"&&!(codec=="hevc"&&((format!="flv"&&allowHevcHls)||(format=="flv"&&allowHevcFlv))))||c.optBoolean("drm")||c.optInt("hdr_type")>0||c.optInt("dolby_type")>0||Regex("pq|hlg|2020",RegexOption.IGNORE_CASE).containsMatchIn(c.optJSONObject("video_color_info")?.optString("colorspace").orEmpty()))continue
                 val qn=c.optInt("current_qn")
                 for((i,line) in items(c.optJSONArray("url_info")).withIndex()){
                     val url=https(line.optString("host")+c.optString("base_url")+line.optString("extra"))
@@ -152,7 +155,9 @@ object LiveResolver {
     private fun huya(r:Room,fresh:Boolean):Resolved{
         val ref="https://m.huya.com/"
         val rid=huyaRoomId(r.id)
-        val data=huyaProfile(rid,fresh)
+        return parseHuyaPlay(huyaProfile(rid,fresh),::huyaAnti)
+    }
+    internal fun parseHuyaPlay(data:JSONObject,sign:(String,String,Int)->String):Resolved{
         check(data.optString("liveStatus")=="ON"){"主播未开播或平台未返回开播状态"}
         val stream=data.optJSONObject("stream")?:error("虎牙未返回直播流")
         val headers=mapOf("Referer" to "https://www.huya.com/","User-Agent" to UA)
@@ -163,7 +168,7 @@ object LiveResolver {
             val base=c.optString("s"+protocol+"Url");val suffix=c.optString("s"+protocol+"UrlSuffix")
             val raw=c.optString("s"+protocol+"AntiCode");val name=c.optString("sStreamName").removeSuffix("-imgplus")
             if(base.isBlank()||suffix.isBlank()||raw.isBlank()||name.isBlank())continue
-            val anti=runCatching{huyaAnti(name,raw,ratio)}.getOrNull()?:continue
+            val anti=runCatching{sign(name,raw,ratio)}.getOrNull()?:continue
             val url=https(base.trimEnd('/')+"/"+name+"."+suffix+"?"+anti)
             if(valid(url))lines.add(Stream(url,label+" · "+c.optString("sCdnType")+" · "+protocol,protocol=="Hls",headers))
         }
@@ -206,7 +211,7 @@ object LiveResolver {
         check(result.optInt("error",-1)==0){result.optString("msg","斗鱼拉流失败")}
         return result.optJSONObject("data")?:error("斗鱼未返回流地址")
     }
-    private fun douyuStream(rid:String,data:JSONObject):Stream?{
+    internal fun douyuStream(rid:String,data:JSONObject):Stream?{
         val base=data.optString("rtmp_url");val path=data.optString("rtmp_live")
         if(base.isBlank()||path.isBlank())return null
         val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
@@ -256,7 +261,9 @@ object LiveResolver {
     }
     private fun douyin(r:Room,forceAvc:Boolean):Resolved{
         val ref=r.page()
-        val room=douyinRoom(r,forceAvc)
+        return parseDouyinPlay(douyinRoom(r,forceAvc),ref,!forceAvc&&hevcHls(),!forceAvc&&hevcFlvEnabled())
+    }
+    internal fun parseDouyinPlay(room:JSONObject,ref:String,allowHevcHls:Boolean,allowHevcFlv:Boolean):Resolved{
         check(room.optInt("status")==2){"主播未开播"}
         val stream=room.optJSONObject("stream_url")?:error("抖音未返回流地址")
         val pull=stream.optJSONObject("live_core_sdk_data")?.optJSONObject("pull_data")
@@ -276,7 +283,7 @@ object LiveResolver {
                 if(Regex("av1",RegexOption.IGNORE_CASE).containsMatchIn(codec))continue
                 val hevc=Regex("265|hevc|bytevc1",RegexOption.IGNORE_CASE).containsMatchIn(codec)
                 for(protocol in listOf("flv","hls")){
-                    if(hevc&&(forceAvc||(protocol=="hls"&&!hevcHls())||(protocol=="flv"&&!hevcFlvEnabled())))continue
+                    if(hevc&&((protocol=="hls"&&!allowHevcHls)||(protocol=="flv"&&!allowHevcFlv)))continue
                     val url=https(n.optString(protocol))
                     if(valid(url))out.add((levels[k]?:0) to Stream(url,(label[k]?:k)+" · "+side+" · "+protocol,protocol=="hls",headers,hevc&&protocol=="flv"))
                 }

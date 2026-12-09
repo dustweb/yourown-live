@@ -1,0 +1,67 @@
+{
+  "stream": [
+    {
+      "format": [
+        {
+          "format_name": "flv",
+          "codec": [
+            {
+              "codec_name": "avc",
+              "current_qn": 400,
+              "base_url": "/live/a.flv",
+              "url_info": [
+                {
+                  "host": "https://cdn.example.invalid",
+                  "extra": "?fixture=1"
+                },
+                {
+                  "host": "https://cdn.example.invalid",
+                  "extra": "?fixture=1"
+                }
+              ]
+            },
+            {
+              "codec_name": "hevc",
+              "current_qn": 10000,
+              "base_url": "/live/b.flv",
+              "url_info": [
+                {
+                  "host": "https://cdn.example.invalid",
+                  "extra": ""
+                }
+              ]
+            },
+            {
+              "codec_name": "avc",
+              "current_qn": 20000,
+              "drm": true,
+              "base_url": "/protected.flv",
+              "url_info": [
+                {
+                  "host": "https://cdn.example.invalid",
+                  "extra": ""
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "format_name": "ts",
+          "codec": [
+            {
+              "codec_name": "hevc",
+              "current_qn": 8000,
+              "base_url": "/live/c.m3u8",
+              "url_info": [
+                {
+                  "host": "https://cdn.example.invalid",
+                  "extra": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

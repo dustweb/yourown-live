@@ -2,6 +2,7 @@ package io.github.dustweb.yourownlive
 import org.junit.Assert.*
 import org.junit.Test
 class ReminderPolicyTest{
+    @Test fun partialBatchCursor(){assertEquals(1,ReminderPolicy.advance(8,7,2));assertEquals(7,ReminderPolicy.advance(8,7,0));assertEquals(0,ReminderPolicy.advance(0,4,2))}
     @Test fun onlyConfirmedTransitions(){
         assertFalse(ReminderPolicy.observe(null,true).notify)
         assertFalse(ReminderPolicy.observe(true,null).notify)

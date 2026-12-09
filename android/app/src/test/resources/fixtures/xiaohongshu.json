@@ -1,0 +1,26 @@
+{
+  "liveStream": {
+    "liveStatus": "success",
+    "roomData": {
+      "roomInfo": {
+        "roomTitle": "fixture",
+        "pullConfig": {
+          "h264": [
+            {
+              "quality_type": "HD",
+              "master_url": "https://live-source-play.xhscdn.com/live/123456789012.flv",
+              "backup_urls": [
+                "https://live-source-play.xhscdn.com/live/123456789012.flv",
+                "https://invalid.example.invalid/live/x.flv"
+              ]
+            }
+          ]
+        }
+      },
+      "hostInfo": {
+        "nickName": "fixture",
+        "userId": "12345678901234567890"
+      }
+    }
+  }
+}
