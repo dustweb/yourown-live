@@ -1,6 +1,10 @@
-# Android 开发变更记录（截至 RC09）
+# Android 开发变更记录
 
 以下历史段落保留当时的开发状态，旧版本的限制不代表当前版本。
+
+## 1.0.2 candidate
+
+B站 WBI 搜索、抖音签名搜索及响应结构容灾、小红书官方关键词搜索/直播广场联动、通用官方页面房间提取；保留原生查询失败时的网页入口。发布脚本动态读取稳定版本并复用固定签名候选产物。RC08/RC09 升级测试显式进入发现页。现网及真机待验收。
 
 ## Alpha 0.2
 Native independent Android client. Root MIT license and attribution retained. Android 10+, HTTPS only, Kotlin / Media3, no server or root.

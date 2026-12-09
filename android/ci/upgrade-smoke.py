@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a real fixed-signature RC08/RC09 -> 1.0.0 upgrade on an emulator.
+"""Exercise a real fixed-signature RC08/RC09 -> current candidate upgrade on an emulator.
 
 All old data is created through the old application's actual UI, offline.
 The test never clears app data between the old and new APK installations.
@@ -73,6 +73,8 @@ def verify_settings(theme):
 
 def seed_old(previous):
     ui.launch(cold=True)
+    # Startup may restore a different tab; exercise the actual navigation.
+    ui.tab("发现")
     ui.require_text("发现直播")
     ui.tap("添加直播间", "content-desc")
     ui.require_text("粘贴")
@@ -98,6 +100,8 @@ def seed_old(previous):
         ui.theme("浅色")
     # Confirm old state has actually survived a fresh process before upgrading.
     ui.launch(cold=True)
+    # Startup may restore a different tab; exercise the actual navigation.
+    ui.tab("发现")
     ui.require_text("发现直播")
     verify_favorite()
     verify_settings("浅色" if previous == "rc09" else None)
@@ -119,7 +123,9 @@ def main():
     old_version = "1.0.0-" + previous
     old_code = 10007 if previous == "rc08" else 10008
     old = Path("upgrade-old") / f"YourOwn-Live-Android-{old_version}.apk"
-    new = Path("signed") / "YourOwn-Live-Android-1.0.0.apk"
+    version = os.environ["VERSION"]
+    code = int(os.environ["VERSION_CODE"])
+    new = Path("signed") / f"YourOwn-Live-Android-{version}.apk"
     ui.RESULTS.mkdir(exist_ok=True)
     ui.log("STEP install signed " + old_version)
     # A separate, clean emulator is used for each baseline. Never operate on a
@@ -139,8 +145,10 @@ def main():
     output = ui.adb("install", "-r", str(new), timeout=90)
     if "Success" not in output:
         raise AssertionError("Upgrade installation failed: " + output)
-    assert_version("1.0.0", 10009)
+    assert_version(version, code)
     ui.launch(cold=True)
+    # Startup may restore a different tab; exercise the actual navigation.
+    ui.tab("发现")
     ui.require_text("发现直播")
     verify_favorite()
     verify_settings("浅色" if previous == "rc09" else "深色")

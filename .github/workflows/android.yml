@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       candidate_run_id:
-        description: "Successful 1.0.0 candidate CI run ID (exact same commit and tested APK)"
+        description: "Successful stable candidate CI run ID (exact same commit and tested APK)"
         type: string
         required: false
 permissions:
@@ -130,6 +130,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read stable version metadata
+        run: python3 android/ci/release-meta.py >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: android-release-unsigned
@@ -154,7 +156,7 @@ jobs:
           b=json.loads(os.environ.pop("SIGNING_BUNDLE"))
           tools=pathlib.Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
           apk=pathlib.Path("unsigned/app-release-unsigned.apk")
-          target=pathlib.Path("signed/YourOwn-Live-Android-1.0.0.apk")
+          target=pathlib.Path("signed")/f"YourOwn-Live-Android-{os.environ['VERSION']}.apk"
           with tempfile.TemporaryDirectory() as d:
               key=pathlib.Path(d)/"key.p12"
               key.write_bytes(base64.b64decode(b["keystore"],validate=True))
@@ -164,8 +166,8 @@ jobs:
           checksum=hashlib.sha256(target.read_bytes()).hexdigest()
           (target.parent/"SHA256SUMS.txt").write_text(f"{checksum}  {target.name}\n")
           PY
-          python3 android/ci/verify-release.py signed 1.0.0 10009
-      - name: Upload exact fixed-signature 1.0.0 candidate (not a Release)
+          python3 android/ci/verify-release.py signed "$VERSION" "$VERSION_CODE"
+      - name: Upload exact fixed-signature stable candidate (not a Release)
         uses: actions/upload-artifact@v4
         with:
           name: android-signed-validation
@@ -185,6 +187,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read stable version metadata
+        run: python3 android/ci/release-meta.py >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: android-signed-validation
@@ -199,7 +203,7 @@ jobs:
             sdk="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
             "$sdk" "build-tools;35.0.0"
           fi
-          python3 android/ci/verify-release.py signed 1.0.0 10009
+          python3 android/ci/verify-release.py signed "$VERSION" "$VERSION_CODE"
           case "$PREVIOUS" in rc08) code=10007 ;; rc09) code=10008 ;; *) exit 2 ;; esac
           gh release download "android-v1.0.0-$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern "YourOwn-Live-Android-1.0.0-$PREVIOUS.apk" --pattern SHA256SUMS.txt --dir upgrade-old
           python3 android/ci/verify-release.py upgrade-old "1.0.0-$PREVIOUS" "$code"
@@ -240,6 +244,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read stable version metadata
+        run: python3 android/ci/release-meta.py >> "$GITHUB_ENV"
       - name: Require approved successful candidate from exactly this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -272,26 +278,28 @@ jobs:
             sdk="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
             "$sdk" "build-tools;35.0.0"
           fi
-          python3 android/ci/verify-release.py approved 1.0.0 10009
-      - name: Publish stable 1.0.0 as Latest, never replace existing assets
+          python3 android/ci/verify-release.py approved "$VERSION" "$VERSION_CODE"
+      - name: Publish stable version as Latest, never replace existing assets
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          tag=android-v1.0.0
+          tag="android-v$VERSION"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; refuse to overwrite."
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YourOwn Live Android 1.0.0" --notes-file android/RELEASE_NOTES_1.0.0.md --latest approved/YourOwn-Live-Android-1.0.0.apk approved/SHA256SUMS.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YourOwn Live Android $VERSION" --notes-file "$RELEASE_NOTES" --latest "approved/YourOwn-Live-Android-$VERSION.apk" approved/SHA256SUMS.txt
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets > released.json
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name > latest-tag.txt
           python3 - <<'PY'
-          import json
+          import json,os
           from pathlib import Path
           released=json.load(open("released.json"))
-          assert released["tagName"]=="android-v1.0.0" and not released["isDraft"] and not released["isPrerelease"]
-          assert {a["name"] for a in released["assets"]}=={"YourOwn-Live-Android-1.0.0.apk","SHA256SUMS.txt"}
-          assert Path("latest-tag.txt").read_text().strip()=="android-v1.0.0"
+          version=os.environ["VERSION"]
+          tag="android-v"+version
+          assert released["tagName"]==tag and not released["isDraft"] and not released["isPrerelease"]
+          assert {a["name"] for a in released["assets"]}=={f"YourOwn-Live-Android-{version}.apk","SHA256SUMS.txt"}
+          assert Path("latest-tag.txt").read_text().strip()==tag
           print("Stable Release and Latest verified.")
           PY

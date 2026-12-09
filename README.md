@@ -210,3 +210,6 @@ pnpm start
 ## 📜 License
 
 本项目基于 [MIT License](./LICENSE) 开源，欢迎 Star、Issue 与 PR！
+
+
+> Android 1.0.2 正式候选开发：搜索适配、官方网页容灾和无损升级；正式发布仍须真机验收并经签名候选发布门禁。

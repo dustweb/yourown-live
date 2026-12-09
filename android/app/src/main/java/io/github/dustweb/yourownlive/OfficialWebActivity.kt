@@ -25,7 +25,8 @@ class OfficialWebActivity:Activity(){
         if(!flushing.compareAndSet(false,true))return
         runCatching{cookieWorker.execute{try{CookieManager.getInstance().flush()}finally{flushing.set(false)}}}.onFailure{flushing.set(false)}
     }
-    private fun activeXhs()=::web.isInitialized&&platform==Platform.XIAOHONGSHU&&!isFinishing&&!isDestroyed&&allowed(Uri.parse(web.url.orEmpty()))
+    private fun activePage()=::web.isInitialized&&!isFinishing&&!isDestroyed&&allowed(Uri.parse(web.url.orEmpty()))
+    private fun activeXhs()=activePage()&&platform==Platform.XIAOHONGSHU
     private fun selectRoom(room:Room){setResult(RESULT_OK,Intent().putExtra("platform",room.platform.name).putExtra("id",room.id));finish()}
     private fun allowed(url:Uri):Boolean{
         val domain=when(platform){Platform.BILIBILI->"bilibili.com";Platform.HUYA->"huya.com";Platform.DOUYU->"douyu.com";Platform.DOUYIN->"douyin.com";Platform.XIAOHONGSHU->"xiaohongshu.com";else->return false}
@@ -49,13 +50,13 @@ class OfficialWebActivity:Activity(){
         fun add(text:String,action:()->Unit){ui.addWeight(toolbar,ui.button(text,primary=text=="打开直播",compact=true,action=action))}
         add("返回"){if(web.canGoBack())web.goBack()else finish()}
         add("打开直播"){
-            val room=runCatching{RoomInput.parse(web.url.orEmpty(),platform)}.getOrNull()
-            if(room!=null&&room.platform==platform&&room.id.all(Char::isDigit)){
+            val room=Discovery.officialRoom(platform,web.url.orEmpty())
+            if(room!=null){
                 selectRoom(room)
             }else Toast.makeText(this,"先进入具体直播间",Toast.LENGTH_SHORT).show()
         }
         add("浏览器"){web.url?.let{url->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}}
-        if(platform==Platform.XIAOHONGSHU)add("页面工具"){pageTools()}
+        add("页面工具"){pageTools()}
         root.addView(toolbar)
         web=WebView(this)
         web.settings.apply{
@@ -80,24 +81,38 @@ class OfficialWebActivity:Activity(){
         root.addView(web,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));setContentView(root);ScreenInsets.bind(this,root);web.loadUrl(initial)
     }
     private fun pageTools(){
-        if(!activeXhs())return
-        AlertDialog.Builder(this).setTitle("小红书官方网页联动").setItems(arrayOf("提取本页直播间 / 筛选","查看本页可见聊天","定位官方语音连麦舞台")){_,i->
-            when(i){0->extractRooms();1->pageChat();2->focusStage()}
+        if(!activePage())return
+        val actions=mutableListOf("提取本页直播间 / 筛选","打开官方直播广场","刷新网页","切换手机版 / 电脑版")
+        if(platform==Platform.XIAOHONGSHU)actions.addAll(listOf("查看本页可见聊天","定位官方语音连麦舞台"))
+        AlertDialog.Builder(this).setTitle(platform.label+" 官方网页联动").setItems(actions.toTypedArray()){_,i->
+            when(i){
+                0->extractRooms()
+                1->web.loadUrl(Discovery.official(platform,""))
+                2->web.reload()
+                3->{
+                    val current=web.settings.userAgentString
+                    web.settings.userAgentString=if(current==LiveResolver.UA)android.webkit.WebSettings.getDefaultUserAgent(this) else LiveResolver.UA
+                    web.reload()
+                }
+                4->pageChat()
+                5->focusStage()
+            }
         }.show()
     }
     private fun extractRooms(){
-        if(!activeXhs())return
+        if(!activePage())return
         val page=web.url
-        val js="""(function(){var a=Array.from(document.querySelectorAll('a[href]')).slice(0,500);return JSON.stringify(a.map(function(x){return {url:String(x.href||'').slice(0,4096),title:String(x.innerText||x.title||'').trim().slice(0,100)}}).filter(function(x){return /\/(?:hina\/)?livestream\//.test(x.url)}).slice(0,100))})()"""
+        val js="""(function(){var a=Array.from(document.querySelectorAll('a[href]')).slice(0,500);return JSON.stringify(a.map(function(x){return {url:String(x.href||'').slice(0,4096),title:String(x.innerText||x.title||'').trim().slice(0,100)}}).filter(function(x){return /^https:\/\//.test(x.url)}).slice(0,500))})()"""
         web.evaluateJavascript(js){raw->
-            if(!activeXhs()||web.url!=page)return@evaluateJavascript
+            if(!activePage()||web.url!=page)return@evaluateJavascript
             val values=runCatching{org.json.JSONArray(org.json.JSONTokener(raw).nextValue() as String)}.getOrDefault(org.json.JSONArray())
             data class Entry(val id:String,val url:String,val title:String)
             val entries=ArrayList<Entry>()
-            for(i in 0 until minOf(values.length(),100)){
+            for(i in 0 until minOf(values.length(),500)){
                 val obj=values.optJSONObject(i)?:continue
-                val url=obj.optString("url");val id=runCatching{XhsLinks.id(java.net.URI(url))}.getOrNull()
-                if(id!=null&&id!="home"&&entries.none{it.id==id})entries.add(Entry(id,url,obj.optString("title").ifBlank{id}))
+                val url=obj.optString("url");val room=Discovery.officialRoom(platform,url)?:continue
+                if(entries.none{it.id==room.id})entries.add(Entry(room.id,url,obj.optString("title").ifBlank{room.id}))
+                if(entries.size>=100)break
             }
             if(entries.isEmpty()){Toast.makeText(this,"本页未暴露可解析直播链接，请直接点击网页直播卡片，再打开直播",Toast.LENGTH_LONG).show();return@evaluateJavascript}
             val filter=EditText(this).apply{hint="筛选本页标题，不是全站搜索";setText(intent.getStringExtra("keyword").orEmpty());isSingleLine=true}
@@ -107,7 +122,7 @@ class OfficialWebActivity:Activity(){
                 if(matching.isEmpty()){Toast.makeText(this,"本页无匹配房间",Toast.LENGTH_SHORT).show();return}
                 AlertDialog.Builder(this).setTitle("本页直播间 "+matching.size).setItems(matching.map{it.title}.toTypedArray()){_,i->
                     val e=matching[i]
-                    runCatching{RoomInput.parse(e.url,Platform.XIAOHONGSHU)}.onSuccess{selectRoom(it)}
+                    Discovery.officialRoom(platform,e.url)?.let{selectRoom(it)}
                 }.setNegativeButton("关闭",null).show()
             }
             AlertDialog.Builder(this).setTitle("官方网页房间筛选").setView(filter).setPositiveButton("筛选"){_,_->showResults()}.setNegativeButton("取消",null).show()

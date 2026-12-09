@@ -280,10 +280,10 @@ internal class DiscoveryController(
         }
         selected.forEach{p->
             if(p==Platform.XIAOHONGSHU){
-                if(reset&&staged.size<200)staged.add(Tile(p,null,"小红书直播广场","官方网页 · 选择直播间",word))
+                if(reset&&staged.size<200)staged.add(Tile(p,null,if(word.isBlank())"小红书直播广场" else "小红书 · 官方搜索",if(word.isBlank())"官方网页 · 选择直播间" else "网页搜索 · 本页直播间提取",word))
                 remaining--;publish();return@forEach
             }
-            tasks.add(NetworkScope.submit(worker){
+            tasks.add(NetworkScope.submit(worker,timeoutMillis=35_000){
                 if(Thread.currentThread().isInterrupted)return@submit
                 val result=runCatching{Discovery.load(p,word,target)}
                 activity.runOnUiThread{
@@ -294,9 +294,12 @@ internal class DiscoveryController(
                             if(staged.size>=200)break
                             if(stagedSeen.add(room.room))staged.add(Tile(p,room,room.title.ifBlank{"直播间 "+room.room.id},room.anchor.ifBlank{room.room.id}))
                         }
-                    }.onFailure{
+                        if(reset&&word.isNotBlank()&&(rooms.isEmpty()||p in setOf(Platform.BILIBILI,Platform.DOUYIN))&&staged.size<200&&staged.none{it.platform==p&&it.room==null}){
+                            staged.add(Tile(p,null,p.label+" · 官方搜索",if(rooms.isEmpty())"原生搜索暂无结果 · 网页查找" else "更多结果 · 官方网页",word))
+                        }
+                    }.onFailure{e->
                         errors++;failed.add(p)
-                        if(staged.size<200&&old.none{it.platform==p}&&staged.none{it.platform==p&&it.room==null})staged.add(Tile(p,null,p.label+" · 官方直播","原生接口暂不可用",word))
+                        if(staged.size<200&&staged.none{it.platform==p&&it.room==null})staged.add(Tile(p,null,p.label+" · "+if(word.isBlank())"官方直播" else "官方搜索",Discovery.failureHint(e)+" · 网页查找",word))
                     }
                     remaining--;publish()
                 }
