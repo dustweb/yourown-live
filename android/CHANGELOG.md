@@ -89,3 +89,6 @@ The independent Android 15 emulator smoke workflow runs on ordinary and minified
 
 ### 独立运行验证流水线收口
 上一轮应用构建及签名通过，但普通 AndroidX 测试依赖下载被 Maven Central HTTP 429 限流，独立 R8 测试器也在构建成功后的签名准备脚本退出。改为一次构建普通/R8 原始 APK 与独立系统测试 APK，读取 AGP output-metadata.json，显式生成一次性 PKCS12 测试密钥并校验全部三个证书；分别在两个独立 Android 15 模拟器安装验证。不使用发布密钥、不依赖 AndroidX 测试库下载、不重复编译两套目标。未删除运行验收项目；两个变体都要求完整成功标记。新增签名准备阶段错误行号和 APK 路径诊断。
+
+### 运行测试分离
+00b9b21 已验证普通和 R8 包编译、测试签名准备、安装、Rhino 沙箱与 Media3 反射。两种包都在旧测试器内部启动 Activity 时停留桌面，未通过界面验收。保留已经通过的独立反射测试；将全部界面导航/主题/弹窗/任务前后台/冷启动检查移至宿主 ADB，由真实系统启动应用，并输出 Activity 启动结果、前台任务和 UI 层级。仍要求两种包分别通过全部反射与 UI 检查，不调整业务代码、压缩或发行签名。

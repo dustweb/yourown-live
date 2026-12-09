@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Offline black-box Android UI acceptance checks for either actual APK.
+
+Run outside the target process, after the independent reflection test exits.
+No app debug build, accessibility injection library or release-key access.
+"""
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "io.github.dustweb.yourownlive"
+COMPONENT = PACKAGE + "/.MainActivity"
+DUMP = "/sdcard/yourownlive-smoke-window.xml"
+RESULTS = Path("smoke-results")
+TIMEOUT = 45
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def adb(*args, timeout=25, check=True):
+    result = subprocess.run(
+        ["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", timeout=timeout
+    )
+    if check and result.returncode:
+        raise RuntimeError(f"adb {' '.join(args)} returned {result.returncode}:\n{result.stdout}")
+    return result.stdout
+
+
+def foreground():
+    output = adb("shell", "dumpsys", "activity", "activities")
+    matches = [line.strip() for line in output.splitlines()
+               if "topResumedActivity" in line or "mResumedActivity" in line]
+    return "\n".join(matches)
+
+
+def tree():
+    # Clear the previous dump first so a failed dump cannot produce a
+    # stale positive result. Keep the last real hierarchy for diagnostics.
+    adb("shell", "rm", "-f", DUMP)
+    result = adb("shell", "uiautomator", "dump", DUMP, timeout=15, check=False)
+    if "ERROR" in result.upper() or "dumped to" not in result.lower():
+        raise RuntimeError("UI hierarchy unavailable: " + result.strip())
+    xml = adb("exec-out", "cat", DUMP, timeout=10)
+    (RESULTS / "last-window.xml").write_text(xml, encoding="utf-8")
+    return ET.fromstring(xml)
+
+
+def matching(root, value, attribute="text"):
+    return [node for node in root.iter("node")
+            if node.get("package") == PACKAGE and node.get(attribute) == value]
+
+
+def await_node(value, attribute="text", timeout=TIMEOUT):
+    end = time.monotonic() + timeout
+    last_error = ""
+    while time.monotonic() < end:
+        try:
+            nodes = matching(tree(), value, attribute)
+            if nodes:
+                return nodes[0]
+        except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired) as exc:
+            last_error = str(exc)
+        time.sleep(.25)
+    raise AssertionError(f"Missing UI: {attribute}={value!r}; {last_error}; foreground={foreground()}")
+
+
+def require_text(value):
+    await_node(value)
+
+
+def gone(value):
+    end = time.monotonic() + TIMEOUT
+    while time.monotonic() < end:
+        try:
+            if not matching(tree(), value):
+                return
+        except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+            pass  # An unavailable hierarchy is not evidence of disappearance.
+        time.sleep(.25)
+    raise AssertionError(f"UI did not disappear: {value!r}; foreground={foreground()}")
+
+
+def tap(value, attribute="text"):
+    node = await_node(value, attribute)
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        raise AssertionError("Missing tap bounds for " + value)
+    x1, y1, x2, y2 = map(int, match.groups())
+    if x2 <= x1 or y2 <= y1:
+        raise AssertionError("Empty tap bounds for " + value)
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def tab(value):
+    tap(value, "content-desc")
+
+
+def launch(cold=False):
+    if cold:
+        adb("shell", "am", "force-stop", PACKAGE)
+    response = adb(
+        "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000",
+        "-n", COMPONENT, timeout=45
+    )
+    log("Activity launch:\n" + response.strip())
+    if re.search(r"(?im)^\s*(Error:|Exception|Permission Denial|Status:\s*(?!ok\b)\w+)", response):
+        raise AssertionError("Activity launch rejected")
+    if "Status: ok" not in response:
+        raise AssertionError("Activity launch did not report success: " + response)
+
+
+def theme(label):
+    tap("主题")
+    require_text("应用主题")
+    tap(label)
+    gone("应用主题")
+    require_text("主题")
+    require_text(label)  # Settings displays persisted selected theme.
+    log("PASS theme: " + label)
+
+
+def background():
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        state = foreground()
+        if state and PACKAGE + "/" not in state:
+            log("Background state: " + state)
+            return
+        time.sleep(.25)
+    raise AssertionError("Home did not background target: " + foreground())
+
+
+def main():
+    RESULTS.mkdir(exist_ok=True)
+    adb("shell", "input", "keyevent", "82")
+    adb("shell", "wm", "dismiss-keyguard", check=False)
+    # Fresh test installation only. Reflection checks have finished, so
+    # no Instrumentation is active during the real launcher/task test.
+    result = adb("shell", "pm", "clear", PACKAGE)
+    if "Success" not in result:
+        raise AssertionError("Failed to initialize isolated test app: " + result)
+    log("STEP cold launch")
+    launch(cold=True)
+    require_text("发现直播")
+    log("STEP favorites and player")
+    tab("收藏")
+    require_text("关注的直播间")
+    tab("播放")
+    require_text("想看哪一场直播？")
+    log("STEP room-entry dialog")
+    tap("添加直播间", "content-desc")
+    require_text("粘贴")
+    tap("关闭", "content-desc")
+    gone("粘贴")
+    log("STEP settings and themes")
+    tab("设置")
+    require_text("主题")
+    theme("浅色")
+    theme("跟随系统")
+    theme("深色")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    require_text("发现直播")
+    tab("收藏")
+    require_text("关注的直播间")
+    log("STEP background and foreground")
+    background()
+    launch()
+    require_text("关注的直播间")
+    log("STEP cold restart and persisted theme")
+    launch(cold=True)
+    require_text("发现直播")
+    tab("设置")
+    require_text("主题")
+    require_text("深色")
+    log("PASS navigationThemeAndLifecycle")
+    log("PLATFORM_UI_OK")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        log("PLATFORM_UI_FAILED: " + repr(exc))
+        try:
+            log("Final foreground: " + foreground())
+        except Exception:
+            pass
+        raise

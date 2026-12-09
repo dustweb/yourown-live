@@ -29,7 +29,11 @@ adb logcat -c
 adb shell am instrument -w -r io.github.dustweb.yourownlive.smoke/.PlatformSmokeRunner | tee smoke-results/instrumentation.txt
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=|PLATFORM_SMOKE_FAILED' smoke-results/instrumentation.txt; then exit 1; fi
 grep -Fq 'PASS rhinoAndMedia3ReflectionOnDevice' smoke-results/instrumentation.txt
-grep -Fq 'PASS navigationThemeAndLifecycle' smoke-results/instrumentation.txt
-grep -Fq 'PLATFORM_SMOKE_OK' smoke-results/instrumentation.txt
+grep -Fq 'PLATFORM_REFLECTION_OK' smoke-results/instrumentation.txt
 grep -Fq 'INSTRUMENTATION_CODE: -1' smoke-results/instrumentation.txt
+# The independent test runner is now finished. UI must be exercised as a
+# real launcher process; do not start the Activity from inside Instrumentation.
+python3 android/ci/ui-smoke.py | tee smoke-results/ui.txt
+grep -Fxq 'PASS navigationThemeAndLifecycle' smoke-results/ui.txt
+grep -Fxq 'PLATFORM_UI_OK' smoke-results/ui.txt
 echo "$variant: all independent runtime smoke checks passed"
