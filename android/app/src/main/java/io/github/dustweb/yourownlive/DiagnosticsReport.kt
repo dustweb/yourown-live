@@ -49,9 +49,10 @@ internal object DiagnosticsReport{
     // allow ordinary model-name characters; reject URLs, assignments and
     // credential-like terms rather than trying to redact arbitrary text.
     private val forbidden=Regex("https?|www\\.|authorization|cookie|token|webdav|bearer|password|passwd|secret|credential|api[_ -]?key",RegexOption.IGNORE_CASE)
+    private val addressLike=Regex("(?:[A-Za-z0-9-]+\\.)+(?:[A-Za-z]{2,}|[0-9]{1,3})(?:\\b|$)")
     private fun model(raw:String):String{
         val value=raw.trim()
-        return value.takeIf{it.length in 1..80&&it.matches(Regex("[\\p{L}\\p{N} ._()+-]+"))&&!forbidden.containsMatchIn(it)}?:"未提供"
+        return value.takeIf{it.length in 1..80&&it.matches(Regex("[\\p{L}\\p{N} ._()+-]+"))&&!forbidden.containsMatchIn(it)&&!addressLike.containsMatchIn(it)}?:"未提供"
     }
     private fun millis(value:Long?)=value?.takeIf{it in 0..86_400_000}?.let{it.toString()+" ms"}?:"暂无"
     fun build(data:Snapshot):String=listOf(

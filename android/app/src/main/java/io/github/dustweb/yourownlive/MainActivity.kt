@@ -22,7 +22,6 @@ import android.view.Gravity
 import androidx.media3.common.C
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.graphics.Color
@@ -105,9 +104,6 @@ class MainActivity:ComponentActivity(){
     private val result get()=playback.result
     private val current get()=playback.current
     private val index get()=playback.index
-    private var bufferProfile:BufferProfile
-        get()=playback.bufferProfile
-        set(value){playback.bufferProfile=value}
     private var wide=false
     private var explicitFullscreen=false
     private lateinit var shell:FrameLayout
@@ -147,7 +143,7 @@ class MainActivity:ComponentActivity(){
     private val officialResult=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){outcome->
         SessionCookies.invalidateLocalLogins()
         if(SessionCookies.enabled)LiveResolver.clearSessionCookies()
-        appSettings.refreshLoginStatus(true)
+        officialLoginReturned()
         if(outcome.resultCode==Activity.RESULT_OK){
             val data=outcome.data
             if(data!=null)runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{open(it)}
@@ -160,6 +156,7 @@ class MainActivity:ComponentActivity(){
             {voiceOnly},{toggleVoice()},{voiceDetection},{voiceDetectionMenu()},{officialMenu()},{p,q->openOfficial(p,q)},
             {backups.show()},{webDavController.show()},{recentController.showRecentRooms()},{showHistory()},{diagnostics()},{copyDiagnostics()},{showNotice(it)}
         ),{status.text=it})
+    private fun officialLoginReturned(){appSettings.refreshLoginStatus(true)}
     private fun dp(n:Int)=ui.dp(n)
     private fun label(s:String,size:Float=14f)=ui.label(s,size).apply{setPadding(dp(3),dp(4),dp(3),dp(4))}
     private fun button(s:String,f:()->Unit)=ui.button(s,compact=true,action=f)
@@ -631,7 +628,7 @@ class MainActivity:ComponentActivity(){
         val version=packageManager.getPackageInfo(packageName,0)
         return DiagnosticsReport.build(DiagnosticsReport.Snapshot(
             version.versionName.orEmpty(),version.longVersionCode,Build.VERSION.SDK_INT,
-            Build.MANUFACTURER+" "+Build.MODEL,ThemeSettings.mode(this),bufferProfile,
+            Build.MANUFACTURER+" "+Build.MODEL,ThemeSettings.mode(this),playback.bufferProfile,
             playback.decoderMode,playback.qualityPreference,playback.cellularGuard,current?.platform,
             playback.technicalInfo(),playback.resolveMs,playback.endToEndMs,playback.lastFailure))
     }

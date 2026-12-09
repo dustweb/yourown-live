@@ -189,7 +189,91 @@ def webdav_settings():
     ui.gone("WebDAV 配置")
     ui.log("PASS webdavKeystorePersistenceAndClear")
 
+def checked_option(root, title):
+    nodes=ui.matching(root,title)
+    if not nodes:
+        raise AssertionError("Missing checkbox "+title)
+    parents={child:parent for parent in root.iter() for child in parent}
+    for node in nodes:
+        if node.get("checkable")=="true":
+            return node.get("checked")=="true"
+        parent=parents.get(node)
+        if parent is not None:
+            controls=[c for c in parent.iter("node") if c.get("checkable")=="true"]
+            if len(controls)==1:
+                return controls[0].get("checked")=="true"
+    raise AssertionError("No checkable control for "+title)
+
+
+def assert_checked(title,expected):
+    end=time.monotonic()+25
+    while time.monotonic()<end:
+        if checked_option(ui.tree(),title)==expected:
+            return
+        time.sleep(.3)
+    raise AssertionError("Unexpected checked state: "+title)
+
+
+def find_geek():
+    title="显示播放技术信息（极客浮层）"
+    for down in (True,False,True):
+        for _ in range(7):
+            root=ui.tree()
+            matches=ui.matching(root,title,"content-desc")
+            if matches:
+                return matches[0]
+            scroll(root,down)
+    raise AssertionError("Missing geek information switch")
+
+
+def new_options():
+    ui.tab("设置")
+    title="显示播放技术信息（极客浮层）"
+    if find_geek().get("checked")!="false":
+        raise AssertionError("Geek overlay must default off")
+    ui.tap(title,"content-desc")
+    if find_geek().get("checked")!="true":
+        raise AssertionError("Geek overlay setting did not enable")
+    entry("开播提醒")
+    quiet="夜间免打扰（23:00–08:00）"
+    wifi="仅 Wi-Fi 检查（非计费网络）"
+    assert_checked(quiet,False)
+    assert_checked(wifi,False)
+    ui.tap(quiet);ui.tap(wifi)
+    assert_checked(quiet,True);assert_checked(wifi,True)
+    ui.tap("保存")
+    ui.gone(quiet)
+    ui.launch(cold=True)
+    ui.tab("设置")
+    if find_geek().get("checked")!="true":
+        raise AssertionError("Geek overlay preference not retained")
+    entry("开播提醒")
+    assert_checked(quiet,True);assert_checked(wifi,True)
+    ui.tap(quiet);ui.tap(wifi)
+    ui.tap("保存")
+    ui.gone(quiet)
+    find_geek()
+    ui.tap(title,"content-desc")
+    if find_geek().get("checked")!="false":
+        raise AssertionError("Geek overlay setting did not disable")
+    entry("播放诊断")
+    ui.require_text("播放诊断（脱敏）")
+    root=ui.tree()
+    lines="\n".join(n.get("text","") for n in root.iter("node") if n.get("package")==ui.PACKAGE)
+    for field in ("版本：","Android API：","默认画质：","最近错误："):
+        if field not in lines:
+            raise AssertionError("Missing diagnostic field "+field)
+    for forbidden in ("http://","https://","Authorization","Cookie","Token","WebDAV"):
+        if forbidden.lower() in lines.lower():
+            raise AssertionError("Unexpected diagnostic field "+forbidden)
+    ui.tap("复制")
+    ui.gone("播放诊断（脱敏）")
+    entry("复制排障诊断信息")
+    ui.log("PASS reminderAndGeekPreferencesAndRedactedDiagnostics")
+
+
 if __name__=="__main__":
     playback_settings()
     webdav_settings()
+    new_options()
     ui.log("LOCAL_SETTINGS_SMOKE_OK")

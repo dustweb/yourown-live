@@ -169,6 +169,61 @@ def tap(value, attribute="text"):
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def search_editor():
+    nodes = matching(tree(), "直播搜索关键词", "content-desc")
+    editors = [n for n in nodes if n.get("class") == "android.widget.EditText"]
+    if len(editors) != 1:
+        raise AssertionError("Expected exactly one discovery search editor")
+    return editors[0]
+
+
+def focus_search_editor():
+    tap("直播搜索关键词", "content-desc")
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if search_editor().get("focused") == "true":
+            return
+        time.sleep(.25)
+    raise AssertionError("Discovery search editor did not receive focus")
+
+
+def search_input_matches(value, timeout=6):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if search_editor().get("text", "") == value:
+            return True
+        time.sleep(.25)
+    return False
+
+
+def enter_verified_search(value):
+    """Only inject known ASCII test fixtures, then verify actual editor text.
+
+    ADB key delivery can transpose letters on a busy emulator. Retry the
+    input operation once, not the search outcome or any business assertion.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9:/._-]{1,160}", value):
+        raise ValueError("Unsupported discovery test fixture")
+    focus_search_editor()
+    adb("shell", "input", "text", value)
+    if search_input_matches(value):
+        return
+
+    # Observed failure: https:// became hptts://. Record the actual editor
+    # value (synthetic test fixture only), and replace it before submission.
+    observed = search_editor().get("text", "")
+    log("RECOVER synthetic search input mismatch: " + repr(observed))
+    focus_search_editor()
+    adb("shell", "input", "keycombination", "113", "29")  # Ctrl+A
+    adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    for char in value:
+        adb("shell", "input", "text", char)
+        time.sleep(.045)
+    if not search_input_matches(value):
+        raise AssertionError("ADB search input remains incorrect after bounded retry")
+    log("PASS exact search fixture restored")
+
+
 def tab(value):
     tap(value, "content-desc")
 
@@ -214,16 +269,15 @@ def search_smoke():
     """No live endpoints are needed for direct-link and local-history checks."""
     tab("发现")
     require_text("发现直播")
-    tap("直播搜索关键词", "content-desc")
-    adb("shell", "input", "text", "HistorySmoke")
+    enter_verified_search("HistorySmoke")
     tap("搜索直播", "content-desc")
     tap("清除搜索", "content-desc")
     require_text("HistorySmoke")
     tap("HistorySmoke")
-    require_text("HistorySmoke")
+    if not search_input_matches("HistorySmoke"):
+        raise AssertionError("History chip did not populate the search editor")
     tap("清除搜索", "content-desc")
-    tap("直播搜索关键词", "content-desc")
-    adb("shell", "input", "text", "https://live.bilibili.com/h5/987654321")
+    enter_verified_search("https://live.bilibili.com/h5/987654321")
     tap("搜索直播", "content-desc")
     require_text("直达直播间")
     require_text("B站 · 987654321")

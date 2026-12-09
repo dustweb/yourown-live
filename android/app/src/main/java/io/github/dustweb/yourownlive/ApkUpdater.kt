@@ -54,8 +54,9 @@ object ApkUpdater{
         val candidate=prefs.getString("version",null)
         val digest=prefs.getString("digest",null)
         val keep=candidate?.takeIf{versionPattern.matches(it)&&UpdateChecker.compare(it,currentVersion)>0&&digest?.matches(Regex("[a-f0-9]{64}"))==true}
-        if(keep==null)prefs.edit().clear().apply()
-        return cleanupStale(context.cacheDir,currentVersion,keep)
+        val actual=keep?.takeIf{version->updatesFolder(context.cacheDir)?.let{folder->safeFile(folder,File(folder,apkName(version)))}==true}
+        if(actual==null)prefs.edit().clear().apply()
+        return cleanupStale(context.cacheDir,currentVersion,actual)
     }
     /** Revalidate the pending file off the UI thread before each installation.
      * The digest was persisted only after a successful fixed-certificate download. */

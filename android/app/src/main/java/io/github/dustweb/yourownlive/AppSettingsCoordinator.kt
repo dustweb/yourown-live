@@ -35,13 +35,14 @@ internal class AppSettingsCoordinator(
         set(value){playback.bufferProfile=value}
     private var settingsController:SettingsController?=null
     private var loginRefreshTask:Future<*>?=null
+    private var closed=false
     private val reminderPermission=activity.registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
         if(allowed)enableReminders()else onMessage("未授权通知，开播提醒未启用")
         refresh()
     }
     private fun dp(n:Int)=ui.dp(n)
     fun refresh(){settingsController?.refresh()}
-    fun close(){loginRefreshTask?.cancel(true);loginRefreshTask=null;settingsController=null}
+    fun close(){closed=true;loginRefreshTask?.cancel(true);loginRefreshTask=null;settingsController=null}
     fun show(){
         if(settingsController==null){
             val controller=SettingsController(page(),ui,activity.packageManager.getPackageInfo(activity.packageName,0).versionName.orEmpty(),actions.checkUpdate,actions.releases)
@@ -91,10 +92,11 @@ internal class AppSettingsCoordinator(
         }
     }
     fun refreshLoginStatus(force:Boolean,after:(()->Unit)?=null){
+        if(closed)return
         loginRefreshTask?.cancel(true)
         loginRefreshTask=workers.io.submit{
             runCatching{SessionCookies.refreshLocalLogins(force)}
-            activity.runOnUiThread{if(!activity.isDestroyed&&!activity.isFinishing){settingsController?.refresh();after?.invoke()}}
+            activity.runOnUiThread{if(!closed&&!activity.isDestroyed&&!activity.isFinishing){settingsController?.refresh();after?.invoke()}}
         }
     }
     private fun qualityMenu(){
@@ -147,7 +149,7 @@ internal class AppSettingsCoordinator(
     }
     fun reminderMenu(){
         val on=LiveReminders.enabled(activity)
-        val chosen=booleanArrayOf(LiveReminders.quietHours(this),LiveReminders.wifiOnly(this))
+        val chosen=booleanArrayOf(LiveReminders.quietHours(activity),LiveReminders.wifiOnly(activity))
         AlertDialog.Builder(activity).setTitle("主播开播提醒 · "+if(on)"已启用" else "未启用")
             .setMultiChoiceItems(arrayOf("夜间免打扰（23:00–08:00）","仅 Wi-Fi 检查（非计费网络）"),chosen){_,i,checked->chosen[i]=checked}
             .setPositiveButton("保存"){_,_->
@@ -196,8 +198,10 @@ internal class AppSettingsCoordinator(
                     prefs.edit().putBoolean("useWebSession",false).apply()
                     android.webkit.CookieManager.getInstance().removeAllCookies{
                         SessionCookies.invalidateLocalLogins()
-                        workers.storage.submit{runCatching{android.webkit.CookieManager.getInstance().flush()}}
-                        onMessage("已清除网页 Cookie");refreshLoginStatus(true)
+                        if(!closed&&!activity.isDestroyed){
+                            workers.storage.submit{runCatching{android.webkit.CookieManager.getInstance().flush()}}
+                            onMessage("已清除网页 Cookie");refreshLoginStatus(true)
+                        }
                     }
                     android.webkit.WebStorage.getInstance().deleteAllData()
                     settingsController?.refresh()
