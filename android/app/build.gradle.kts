@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.dustweb.yourownlive"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10011
-        versionName = "1.0.2"
+        versionCode = 10012
+        versionName = "1.0.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -115,7 +115,14 @@ class OfficialWebActivity:Activity(){
                 if(entries.size>=100)break
             }
             if(entries.isEmpty()){Toast.makeText(this,"本页未暴露可解析直播链接，请直接点击网页直播卡片，再打开直播",Toast.LENGTH_LONG).show();return@evaluateJavascript}
-            val filter=EditText(this).apply{hint="筛选本页标题，不是全站搜索";setText(intent.getStringExtra("keyword").orEmpty());isSingleLine=true}
+            if(entries.size==1){
+                val entry=entries.single()
+                AlertDialog.Builder(this).setTitle("找到直播间").setMessage(entry.title+" · "+entry.id)
+                    .setPositiveButton("打开直播"){_,_->Discovery.officialRoom(platform,entry.url)?.let{selectRoom(it)}}
+                    .setNegativeButton("取消",null).show()
+                return@evaluateJavascript
+            }
+            val filter=ui.field(EditText(this).apply{hint="筛选本页标题，不是全站搜索";setText(intent.getStringExtra("keyword").orEmpty());isSingleLine=true})
             fun showResults(){
                 val q=filter.text.toString().trim()
                 val matching=entries.filter{q.isBlank()||it.title.contains(q,true)||it.id.contains(q)}

@@ -62,7 +62,7 @@ internal class FavoritesController(
         render()
     }
     fun contains(room:Room)=items.any{it.room==room}
-    fun add(room:Room,hostHint:String=""){
+    fun add(room:Room,hostHint:String="",notifyOnLive:Boolean=false){
         when{
             room.platform==Platform.DIRECT->{onMessage("暂不收藏带临时令牌的媒体直链");return}
             room.platform==Platform.XIAOHONGSHU&&room.id=="home"->{onMessage("直播广场不是具体主播");return}
@@ -70,8 +70,8 @@ internal class FavoritesController(
             items.size>=FavoriteStore.MAX->{onMessage("收藏已达上限");return}
         }
         val host=FavoriteStore.validHost(room,states[room]?.hostId.orEmpty().ifBlank{hostHint})
-        replace(items+Favorite(room,hostId=host),true)
-        onMessage("已收藏 "+room.platform.label+" "+room.id)
+        replace(items+Favorite(room,hostId=host,notifyOnLive=notifyOnLive),true)
+        onMessage(if(notifyOnLive) "已收藏并设置开播提醒"+if(LiveReminders.enabled(activity))"" else "，请启用全局提醒" else "已收藏 "+room.platform.label+" "+room.id)
     }
     fun toggle(room:Room,hostHint:String=""){
         val old=items.firstOrNull{it.room==room}

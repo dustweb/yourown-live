@@ -778,7 +778,7 @@ class MainActivity:ComponentActivity(){
         if(selectedTab==1&&index!=1)discoveryController?.hide()
         selectedTab=index
         clearNotice()
-        if(index==1&&discoveryController==null)discoveryController=DiscoveryController(this,discoveryPage,ui,workers.io,{open(it)},{p,q->openOfficial(p,q)},{favoritesController.contains(it)},{toggleFavorite(it)})
+        if(index==1&&discoveryController==null)discoveryController=DiscoveryController(this,discoveryPage,ui,workers.io,{open(it)},{p,q->openOfficial(p,q)},{favoritesController.contains(it)},{toggleFavorite(it)},{room->favoritesController.add(room,notifyOnLive=true);if(favoritesController.contains(room)&&!LiveReminders.enabled(this))reminderMenu()})
         applyPageLayout()
         if(index==1)discoveryController?.show()
         if(index==2)favoritesController.show()

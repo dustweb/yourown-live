@@ -49,6 +49,39 @@ object RoomInput {
         val u=URI(extract(value));val host=u.host?.lowercase().orEmpty()
         u.scheme.equals("https",true)&&u.userInfo==null&&u.port in setOf(-1,443)&&(host in setOf("b23.tv","v.douyin.com")||XhsLinks.isShort(host))
     }.getOrDefault(false)
+    private val huyaReserved=setOf("g","l","search","video","videos","directory","pages","cms","member","follow","login","register","download","about","help","api","cache.php","home","index","index.html","category","game","games","user","users","profile","personal","account","activity","live","livelist","room","rooms","special","event","rank")
+    internal fun validHuyaId(id:String)=id.matches(Regex("[A-Za-z0-9_-]{1,64}"))&&id.lowercase() !in huyaReserved
+    private fun positiveId(id:String)=id.matches(Regex("[0-9]{1,100}"))&&id.any{it!='0'}
+    private fun linkPlatform(host:String):Platform?=when(host){
+        "live.bilibili.com"->Platform.BILIBILI
+        "huya.com","www.huya.com","m.huya.com"->Platform.HUYA
+        "douyu.com","www.douyu.com","m.douyu.com"->Platform.DOUYU
+        "live.douyin.com"->Platform.DOUYIN
+        else->if(XhsLinks.isHost(host))Platform.XIAOHONGSHU else null
+    }
+    private fun linkId(u:URI,p:Platform):String?{
+        if(!u.scheme.equals("https",true)||u.userInfo!=null||u.port !in setOf(-1,443))return null
+        if(p==Platform.XIAOHONGSHU)return XhsLinks.id(u)
+        val path=u.path.trim('/')
+        val id=if(p==Platform.BILIBILI&&path.startsWith("h5/"))path.removePrefix("h5/") else path
+        return id.takeIf{if(p==Platform.HUYA)validHuyaId(it) else positiveId(it)}
+    }
+    /** A search result must be a concrete room on its own platform, not a
+     * search, profile, plaza, lookalike domain or arbitrary media URL. */
+    internal fun officialRoom(url:String,expected:Platform?=null):Room?=runCatching{
+        val u=URI(url)
+        val p=linkPlatform(u.host?.lowercase().orEmpty())?:return@runCatching null
+        if(expected!=null&&expected!=p)return@runCatching null
+        val id=linkId(u,p)?.takeIf{it!="home"}?:return@runCatching null
+        if(p==Platform.XIAOHONGSHU)XhsLinks.remember(id,u)
+        room(p,id)
+    }.getOrNull()
+    internal fun directSearch(value:String,selected:Platform?):Room?{
+        val input=extract(value)
+        if(input.startsWith("https://",true)||input.startsWith("http://",true))return officialRoom(input)
+        if(selected!=null&&selected!=Platform.DIRECT&&positiveId(input))return runCatching{room(selected,input)}.getOrNull()
+        return null
+    }
     fun parse(value:String,selected:Platform):Room{
         val s=extract(value)
         require(s.isNotEmpty()){"请输入直播间链接或房间号"}
@@ -56,20 +89,13 @@ object RoomInput {
         if(alias!=null)return room(aliases[alias.groupValues[1].lowercase()]?:error("不支持的平台"),alias.groupValues[2])
         if(s.startsWith("https://",true)||s.startsWith("http://",true)){
             val u=URI(s)
-            require(u.scheme.equals("https",true)&&u.host!=null&&u.userInfo==null){"仅支持 HTTPS 地址"}
-            if(XhsLinks.isHost(u.host.lowercase())){
-                val id=XhsLinks.id(u)?:error("请复制小红书直播间分享链接，而非普通笔记链接")
-                XhsLinks.remember(id,u)
-                return room(Platform.XIAOHONGSHU,id)
+            require(u.scheme.equals("https",true)&&u.host!=null&&u.userInfo==null&&u.port in setOf(-1,443)){"仅支持标准 HTTPS 地址"}
+            val p=linkPlatform(u.host.lowercase())
+            if(p!=null){
+                val id=linkId(u,p)?:throw IllegalArgumentException("请输入具体直播间链接")
+                if(p==Platform.XIAOHONGSHU)XhsLinks.remember(id,u)
+                return room(p,id)
             }
-            val platform=when(u.host.lowercase()){
-                "live.bilibili.com"->Platform.BILIBILI
-                "huya.com","www.huya.com","m.huya.com"->Platform.HUYA
-                "douyu.com","www.douyu.com","m.douyu.com"->Platform.DOUYU
-                "live.douyin.com"->Platform.DOUYIN
-                else->null
-            }
-            if(platform!=null)return room(platform,u.path.trim('/').substringAfterLast('/'))
             require(selected==Platform.DIRECT){"未知链接；媒体链接请选择直链，短链请先展开"}
             return Room(Platform.DIRECT,s)
         }
@@ -78,7 +104,8 @@ object RoomInput {
     }
     private fun room(p:Platform,id:String):Room{
         require(id.matches(Regex("[A-Za-z0-9_-]{1,100}"))){"房间号格式错误"}
-        if(p==Platform.BILIBILI||p==Platform.DOUYIN)require(id.all{it.isDigit()}){"请输入数字房间号"}
+        if(p==Platform.BILIBILI||p==Platform.DOUYIN)require(positiveId(id)){"请输入数字房间号"}
+        if(p==Platform.HUYA)require(validHuyaId(id)){"虎牙房间短号无效"}
         if(p==Platform.XIAOHONGSHU)require(id=="home"||id.matches(Regex("[0-9]{12,21}"))){"小红书需12至21位数字房间号或直播分享链接"}
         return Room(p,id)
     }

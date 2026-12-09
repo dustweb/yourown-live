@@ -1,0 +1,83 @@
+package io.github.dustweb.yourownlive
+
+import java.util.Locale
+
+/** Pure ordering and bounded per-keyword paging state. All mutations occur
+ * on the UI thread; late worker completions are rejected by the controller. */
+internal object DiscoverySearchPolicy{
+    const val MAX_PER_PLATFORM=200
+    const val MAX_HISTORY=12
+    fun historyTerm(value:String):String?{
+        val q=value.trim()
+        // Do not store copied share URLs, tokens, aliases with secrets or
+        // very long pasted content in persistent search history.
+        return q.takeIf{it.isNotEmpty()&&it.length<=80&&!it.contains("://")&&!it.contains(Regex("[\\r\\n\\t]"))}
+    }
+    fun remember(old:List<String>,value:String):List<String>{
+        val q=historyTerm(value)?:return old
+        return (listOf(q)+old.filterNot{it.equals(q,true)}).take(MAX_HISTORY)
+    }
+    fun merge(rooms:List<DiscoverRoom>):List<DiscoverRoom>{
+        val map=LinkedHashMap<Room,DiscoverRoom>()
+        rooms.forEach{r->
+            val previous=map[r.room]
+            if(previous==null||(!previous.live&&r.live))map[r.room]=r
+            else if(previous.viewers<0&&r.viewers>=0&&previous.live==r.live)map[r.room]=previous.copy(viewers=r.viewers)
+        }
+        return map.values.toList()
+    }
+    fun order(rooms:List<DiscoverRoom>,platforms:List<Platform>,keyword:String):List<DiscoverRoom>{
+        val q=keyword.trim()
+        val unique=merge(rooms).filter{it.room.platform in platforms}
+        fun exact(r:DiscoverRoom)=q.isNotBlank()&&(r.title.equals(q,true)||r.anchor.equals(q,true))
+        fun roundRobin(group:List<DiscoverRoom>):List<DiscoverRoom>{
+            val lists=platforms.map{p->group.filter{it.room.platform==p}}
+            return (0 until (lists.maxOfOrNull{it.size}?:0)).flatMap{i->lists.mapNotNull{it.getOrNull(i)}}
+        }
+        return listOf(true,false).flatMap{live->
+            val group=unique.filter{it.live==live}
+            roundRobin(group.filter(::exact))+roundRobin(group.filterNot(::exact))
+        }
+    }
+    fun heatLabel(value:Long):String=when{
+        value<0->""
+        value<10_000->value.toString()
+        value<100_000_000->String.format(Locale.ROOT,"%.1f",value/10_000.0).removeSuffix(".0")+"万"
+        else->String.format(Locale.ROOT,"%.1f",value/100_000_000.0).removeSuffix(".0")+"亿"
+    }
+}
+
+internal class DiscoverySearchCache{
+    data class Page(var rooms:List<DiscoverRoom> = emptyList(),var nextPage:Int=1,
+                    var attempted:Boolean=false,var pending:Boolean=false,var more:Boolean=true,
+                    var failure:String?=null,var stale:Boolean=false)
+    private val pages=LinkedHashMap<Platform,Page>()
+    fun page(p:Platform)=pages.getOrPut(p){Page()}
+    fun reset(retain:Boolean){
+        if(!retain)pages.clear()
+        else pages.replaceAll{_,old->Page(rooms=old.rooms,stale=old.rooms.isNotEmpty())}
+    }
+    fun request(platforms:List<Platform>,append:Boolean):List<Pair<Platform,Int>> =
+        platforms.filter{it!=Platform.XIAOHONGSHU&&it!=Platform.DIRECT}.mapNotNull{p->
+            val s=page(p)
+            if(s.pending||if(append)!s.attempted||!s.more else s.attempted)null
+            else {s.pending=true;p to s.nextPage}
+        }
+    fun success(p:Platform,number:Int,rooms:List<DiscoverRoom>){
+        val s=page(p)
+        val old=if(number==1)emptyList() else s.rooms
+        val merged=DiscoverySearchPolicy.merge(old+rooms).take(DiscoverySearchPolicy.MAX_PER_PLATFORM)
+        s.rooms=merged;s.pending=false;s.attempted=true;s.failure=null;s.stale=false
+        s.nextPage=number+1
+        s.more=number<20&&merged.size<DiscoverySearchPolicy.MAX_PER_PLATFORM&&merged.size>old.size
+    }
+    fun failure(p:Platform,hint:String){
+        val s=page(p)
+        s.pending=false;s.attempted=true;s.more=false;s.failure=hint
+    }
+    fun cancel(){pages.values.forEach{it.pending=false}}
+    fun count(p:Platform):Int?=pages[p]?.takeIf{it.attempted||it.rooms.isNotEmpty()}?.rooms?.size
+    fun rooms(platforms:List<Platform>)=platforms.flatMap{page(it).rooms}
+    fun pending(platforms:List<Platform>)=platforms.any{page(it).pending}
+    fun more(platforms:List<Platform>)=platforms.any{it!=Platform.XIAOHONGSHU&&it!=Platform.DIRECT&&page(it).attempted&&page(it).more}
+}
