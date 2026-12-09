@@ -38,12 +38,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build emulator-only signed target and instrumentation APK
-        env:
-          VARIANT: ${{ matrix.variant }}
+      - name: Build ordinary APK and AndroidX instrumentation
+        if: matrix.variant == 'release'
+        run: gradle -p android --no-daemon -PsmokeBuildType=release :app:assembleRelease :app:assembleReleaseAndroidTest
+      - name: Build untouched R8 candidate and independent system test APK
+        if: matrix.variant == 'minified'
         run: |
-          task="${VARIANT^}"
-          gradle -p android --no-daemon -PsmokeBuildType="$VARIANT" ":app:assemble$task" ":app:assemble${task}AndroidTest"
+          gradle -p android --no-daemon :app:assembleMinified :runtime-smoke:assembleDebug
+          bash android/ci/sign-smoke-target.sh
       - name: Android 15 offline device smoke
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:

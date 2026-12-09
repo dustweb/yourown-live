@@ -83,3 +83,6 @@ The independent Android 15 emulator smoke workflow runs on ordinary and minified
 ## v1.0.0 发版前收口（验证分支）
 - 房间绑定的弹幕续播状态、主题语义色与深浅色对比度、游客更新客户端复用、运行测试完善。
 - RC09 正常版及 R8 试验包继续并行；正式版本 10009 尚未启用，须先完成真机验收。
+
+### 发版前运行验证修复
+普通 APK 的 AndroidX Instrumentation 已通过。此前 R8 版测试 APK 逐步暴露 Error Prone 编译期类型和 AndroidJUnitRunner 启动时 androidx.tracing.Trace 缺失；后者发生在测试框架初始化，而非应用页面或直播解析。为避免 AGP 的被测应用依赖剥离与 R8 优化继续相互影响，R8 冒烟改用独立纯系统 Instrumentation APK。CI 安装默认配置构建的原样 R8 APK，仅替换为同一临时测试签名，仍要求完整导航/主题/生命周期及 Rhino/Media3 检查通过。普通版保留已验证的 AndroidX 测试；正式 R8 规则及固定发布签名配置不变。

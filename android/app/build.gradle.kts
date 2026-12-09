@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 val smokeType = providers.gradleProperty("smokeBuildType").orElse("debug").get()
-require(smokeType in setOf("debug", "release", "minified"))
+require(smokeType in setOf("debug", "release"))
 android {
     testBuildType = smokeType
     namespace = "io.github.dustweb.yourownlive"
@@ -28,11 +28,9 @@ android {
         create("minified") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
-            if (smokeType == "minified") signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            testProguardFiles("proguard-android-test.pro")
         }
     }
 }

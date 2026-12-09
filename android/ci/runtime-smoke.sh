@@ -13,8 +13,15 @@ collect() {
     adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
 }
 trap collect EXIT
-apk="android/app/build/outputs/apk/$variant/app-$variant.apk"
-tests="android/app/build/outputs/apk/androidTest/$variant/app-$variant-androidTest.apk"
+if [[ "$variant" == minified ]]; then
+    apk="android/app/build/outputs/apk/minified/app-minified-smoke.apk"
+    tests="android/runtime-smoke/build/outputs/apk/debug/runtime-smoke-debug.apk"
+    runner="io.github.dustweb.yourownlive.smoke/.PlatformSmokeRunner"
+else
+    apk="android/app/build/outputs/apk/release/app-release.apk"
+    tests="android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk"
+    runner="io.github.dustweb.yourownlive.test/androidx.test.runner.AndroidJUnitRunner"
+fi
 test -f "$apk"
 test -f "$tests"
 adb install "$apk"
@@ -24,6 +31,13 @@ adb shell svc data disable
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard || true
 adb logcat -c
-adb shell am instrument -w -r io.github.dustweb.yourownlive.test/androidx.test.runner.AndroidJUnitRunner | tee smoke-results/instrumentation.txt
-grep -Eq 'OK \([0-9]+ tests?\)' smoke-results/instrumentation.txt
-if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' smoke-results/instrumentation.txt; then exit 1; fi
+adb shell am instrument -w -r "$runner" | tee smoke-results/instrumentation.txt
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=|PLATFORM_SMOKE_FAILED' smoke-results/instrumentation.txt; then exit 1; fi
+if [[ "$variant" == minified ]]; then
+    grep -Fq 'PASS rhinoAndMedia3ReflectionOnDevice' smoke-results/instrumentation.txt
+    grep -Fq 'PASS navigationThemeAndLifecycle' smoke-results/instrumentation.txt
+    grep -Fq 'PLATFORM_SMOKE_OK' smoke-results/instrumentation.txt
+    grep -Fq 'INSTRUMENTATION_CODE: -1' smoke-results/instrumentation.txt
+else
+    grep -Eq 'OK \(2 tests\)' smoke-results/instrumentation.txt
+fi
