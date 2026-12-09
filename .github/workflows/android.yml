@@ -182,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: [rc08, rc09]
+        previous: [rc08, rc09, '1.0.3']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -204,9 +204,14 @@ jobs:
             "$sdk" "build-tools;35.0.0"
           fi
           python3 android/ci/verify-release.py signed "$VERSION" "$VERSION_CODE"
-          case "$PREVIOUS" in rc08) code=10007 ;; rc09) code=10008 ;; *) exit 2 ;; esac
-          gh release download "android-v1.0.0-$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern "YourOwn-Live-Android-1.0.0-$PREVIOUS.apk" --pattern SHA256SUMS.txt --dir upgrade-old
-          python3 android/ci/verify-release.py upgrade-old "1.0.0-$PREVIOUS" "$code"
+          case "$PREVIOUS" in
+            rc08) old_version=1.0.0-rc08; code=10007 ;;
+            rc09) old_version=1.0.0-rc09; code=10008 ;;
+            1.0.3) old_version=1.0.3; code=10012 ;;
+            *) exit 2 ;;
+          esac
+          gh release download "android-v$old_version" --repo "$GITHUB_REPOSITORY" --pattern "YourOwn-Live-Android-$old_version.apk" --pattern SHA256SUMS.txt --dir upgrade-old
+          python3 android/ci/verify-release.py upgrade-old "$old_version" "$code"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -261,7 +266,7 @@ jobs:
           if (run.get("head_sha")!=os.environ["GITHUB_SHA"] or run.get("head_branch") not in ("android-verify","android-1.2.0","main") or run.get("status")!="completed" or run.get("conclusion")!="success" or run.get("path")!=".github/workflows/android.yml"):
               raise SystemExit("Candidate run is not a successful build of this main commit")
           jobs={j["name"]:j.get("conclusion") for j in json.load(open("jobs.json"))["jobs"]}
-          required=("build","runtime","sign","upgrade (rc08)","upgrade (rc09)")
+          required=("build","runtime","sign","upgrade (rc08)","upgrade (rc09)","upgrade (1.0.3)")
           if any(jobs.get(name)!="success" for name in required):
               raise SystemExit("Missing successful candidate jobs: "+str(jobs))
           print("Candidate run and all automated gates verified.")

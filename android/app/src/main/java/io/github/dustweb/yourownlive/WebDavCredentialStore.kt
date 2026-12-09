@@ -44,7 +44,17 @@ internal class WebDavCredentialStore(context:Context){
         }finally{bytes.fill(0)}
     }
     fun load():WebDavConfig?=synchronized(lock){
-        val blob=try{file.openRead().use{stream->stream.readBytes()}}catch(_:java.io.FileNotFoundException){return@synchronized null}
+        val blob=try{file.openRead().use{stream->
+            val buffer=ByteArray(16385);var used=0
+            while(used<buffer.size){
+                val n=stream.read(buffer,used,buffer.size-used)
+                if(n<0)break
+                if(n==0)throw java.io.IOException("凭据读取失败")
+                used+=n
+            }
+            require(used<=16384){"凭据文件过大"}
+            buffer.copyOf(used)
+        }}catch(_:java.io.FileNotFoundException){return@synchronized null}
         require(blob.size in 30..16384&&blob[0].toInt()==1)
         val size=blob[1].toInt() and 255
         require(size in 12..32&&blob.size>2+size+16)

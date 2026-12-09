@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a real fixed-signature RC08/RC09 -> current candidate upgrade on an emulator.
+"""Exercise a real fixed-signature RC08/RC09/1.0.3 -> current candidate upgrade on an emulator.
 
 All old data is created through the old application's actual UI, offline.
 The test never clears app data between the old and new APK installations.
@@ -18,6 +18,8 @@ spec.loader.exec_module(ui)
 ROOM = "987654321"
 ALIAS = "UpgradeAlias"
 GROUP = "UpgradeGroup"
+HISTORY = "UpgradeHistorySmoke"
+BASELINES = {"rc08": ("1.0.0-rc08", 10007), "rc09": ("1.0.0-rc09", 10008), "1.0.3": ("1.0.3", 10012)}
 
 
 def tap_editor(index):
@@ -76,6 +78,12 @@ def seed_old(previous):
     # Startup may restore a different tab; exercise the actual navigation.
     ui.tab("发现")
     ui.require_text("发现直播")
+    if previous == "1.0.3":
+        ui.tap("直播搜索关键词", "content-desc")
+        ui.adb("shell", "input", "text", HISTORY)
+        ui.tap("搜索直播", "content-desc")
+        ui.tap("清除搜索", "content-desc")
+        ui.require_text(HISTORY)
     ui.tap("添加直播间", "content-desc")
     ui.require_text("粘贴")
     enter(0, ROOM)
@@ -96,7 +104,7 @@ def seed_old(previous):
     ui.tap("稳定")
     ui.gone("播放缓冲策略")
     ui.require_text("稳定")
-    if previous == "rc09":
+    if previous != "rc08":
         ui.theme("浅色")
     # Confirm old state has actually survived a fresh process before upgrading.
     ui.launch(cold=True)
@@ -104,7 +112,7 @@ def seed_old(previous):
     ui.tab("发现")
     ui.require_text("发现直播")
     verify_favorite()
-    verify_settings("浅色" if previous == "rc09" else None)
+    verify_settings("浅色" if previous != "rc08" else None)
     ui.log("PASS old persisted favorite, group, pin and settings")
 
 
@@ -118,10 +126,9 @@ def assert_version(version, code):
 
 def main():
     previous = os.environ["PREVIOUS"]
-    if previous not in ("rc08", "rc09"):
+    if previous not in BASELINES:
         raise ValueError("Unknown baseline")
-    old_version = "1.0.0-" + previous
-    old_code = 10007 if previous == "rc08" else 10008
+    old_version, old_code = BASELINES[previous]
     old = Path("upgrade-old") / f"YourOwn-Live-Android-{old_version}.apk"
     version = os.environ["VERSION"]
     code = int(os.environ["VERSION_CODE"])
@@ -153,8 +160,11 @@ def main():
     # Startup may restore a different tab; exercise the actual navigation.
     ui.tab("发现")
     ui.require_text("发现直播")
+    if previous == "1.0.3":
+        ui.require_text(HISTORY)
+        ui.log("PASS retained real stable 1.0.3 search history")
     verify_favorite()
-    verify_settings("浅色" if previous == "rc09" else "深色")
+    verify_settings("浅色" if previous != "rc08" else "深色")
     ui.log("PASS retained favorite, group, pin, buffer and appearance")
     ui.log("UPGRADE_SMOKE_OK " + previous)
 
