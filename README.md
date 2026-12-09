@@ -19,6 +19,14 @@
 
 ---
 
+## Android 1.0.0（正式版验收中）
+
+本 fork 提供独立的 Android 10+ 手机客户端，支持五平台直播、收藏、原生播放器、双屏、画中画、后台音频和三态主题。当前公开基线为 RC09；正式版须通过真机验收。
+
+[Android 下载入口](https://github.com/dustweb/yourown-live/releases) · [安卓使用文档](android/README.md) · [变更记录](android/CHANGELOG.md)
+
+---
+
 ## ✨ 为什么做 YourOwn Live？
 
 看直播本来是一件很轻松的事，但你是不是也遇到过这些烦恼：

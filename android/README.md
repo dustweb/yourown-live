@@ -1,77 +1,57 @@
-# YourOwn Live Android · Alpha 0.2
-Native independent Android client. Root MIT license and attribution retained. Android 10+, HTTPS only, Kotlin / Media3, no server or root.
+# YourOwn Live Android
 
-Current code: guest native resolvers for Bilibili, Huya, Douyu and Douyin; direct HTTPS HLS/FLV; line selection and fallback; favorites; landscape. Platform compatibility and device playback remain unverified. No login, danmaku, PiP, or split-screen yet. Douyu scripts execute in a bounded Rhino context without Java class access. Douyin signing is a Kotlin port of the upstream algorithm; SM3 vector and sandbox tests run in CI.
+独立安卓直播客户端，基于原项目 MIT 许可。Android 10 及以上（最低 API 29），Kotlin / Media3，支持安卓手机、平板与折叠屏，不需要 Root 或自建服务。
 
-## Builds
-JDK 17, Android SDK 35, Gradle 8.9. Run gradle -p android :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease.
-CI uploads a debug APK and unsigned release after tests. Signed publishing is restricted to dustweb/yourown-live main, uses ANDROID_SINGING_BUNDLE (JSON containing keystore, password, alias) and verifies the pinned certificate. Never commit or print the bundle. Back up the bundle privately. Debug APKs do not use the release identity; uninstall debug before switching if necessary. Every new release must increment versionCode and versionName. Alpha versions are prereleases and not Latest; stable releases use Latest.
+当前公开发布基线为 1.0.0-rc09，正式版 1.0.0 正在验收。请以 [本 fork 的 Releases](https://github.com/dustweb/yourown-live/releases) 为准。不要安装上游桌面端 EXE。
 
-## Upstream
-Sync upstream reference mirrors Gyf0402/yourown-live main into upstream-main daily and reports changed core files. It never runs upstream code or merges it automatically into signed Android main. Review and port upstream changes before releasing.
+## 安装与更新
 
-## In-app updates
-The check-update button queries only dustweb/yourown-live Android release tags and matching APK assets. Preview builds include prereleases; stable builds exclude them. Updates open this fork's release page for installation. No upstream desktop assets are offered.
+1. 下载 Releases 中名称为 YourOwn-Live-Android-版本.apk 的固定签名安装包。不要将 Debug 构建当成正式包。
+2. 在手机系统安装器中确认安装；如有需要，只为可信来源开启安装权限。
+3. 旧版固定签名 APK 可覆盖更新，保留原有收藏与设置。升级前建议在收藏页导出 JSON 备份。
+4. 设置 → 检查更新，只查询 dustweb/yourown-live 的 Android 版本；下载后核对 SHA-256、包名、版本及固定证书，再由系统安装器确认。
 
-## 0.3 development
-Mobile share intent, platform-owned short-link redirects, explicit picture-in-picture playback and share-room action. Short links that do not resolve to a supported live room fail with an explanation. PiP requires Android system support and user permission. No signed release from android-dev.
+## 核心功能
 
-## 0.4 development
-Read-only guest Bilibili/Douyu/Huya chat with bounded decoding, heartbeat, reconnect and eight-message mobile chat panel. Douyin chat is not supported yet. Manual favorites status refresh supports four platforms, unknown is distinct from offline. Chat is stopped on background/room exit; PiP continues the video. Protocol and real-device verification pending.
+- 五平台直播链接/房间号入口、主流优先解析、按需线路切换及有界失败恢复。
+- 发现、收藏、播放、设置四个页面；直播封面缓存、分页和下拉刷新；收藏分组、备注、置顶与导入导出。
+- 单屏、双屏、全屏、画中画、后台纯音频；均衡、低延迟及稳定缓冲；亮度和音量手势。
+- 四平台只读弹幕、字号、区域、透明度和关键词屏蔽；深色、浅色及跟随系统外观；观看记录、开播提醒。
+- 诊断信息用于核查解析、首帧和收藏刷新耗时，不显示完整媒体链接或登录凭据。
 
-## 1.0.0-rc01 candidate
-Independent mobile milestone; not declared stable before device verification. In addition to 0.4: favorite alias/group/pin/search/live filter, JSON backup and merge with legacy migration, cumulative actual-playing statistics, double-tap landscape and vertical brightness/player-volume gestures, bounded playback timeout and re-resolution, Bilibili guest quality fallback. Update checks still target dustweb/yourown-live only. Three-provider read-only chat is experimental; Douyin chat, global provider search, account login, true background-audio service and HEVC-FLV remain outside this candidate. CI unit tests cannot replace live-platform/device verification.
-Release job now fails explicitly if the repository signing secret is unavailable. Never publish an unsigned APK as a release. Do not replace the signing identity.
+## 平台能力
 
-## 1.0.0-rc02 development
-Native discover/search adapter for four public live-room listing endpoints with bounded pagination, separate errors and official web fallback; room search is guest-only and service-dependent, not verified against current live responses. Scrolling chat overlay, persisted literal keyword blocking, size/opacity/area controls. Experimental H.265 HLS only for supported hardware on Bilibili/Douyin; enhanced HEVC-FLV is not claimed. Endpoint schemas independently implemented from public API examples; no GPL source code is copied.
+下表描述已实现的代码路径，不保证平台现网接口永久有效。正式版仍需真机确认。
 
-RC02: explicit foreground audio-only service, media-session notification pause/stop and screen-off playback (muxed streams may still transfer video data); user-triggered in-app APK download with bounded size, release checksum, package, version and pinned certificate checks, followed by system installer consent. Not yet device tested.
+| 平台 | 原生播放 | 原生发现/搜索 | 只读弹幕 | 说明 |
+|---|---|---|---|---|
+| B站 | H.264；H.265 实验 | 支持 | 支持 | WBI、Brotli，登录态实验 |
+| 斗鱼 | 主流及按需备用线路 | 支持 | 支持 | Rhino 隔离签名，非完整桌面端功能 |
+| 虎牙 | FLV/HLS | 支持 | 支持 | 原生 H.264 路线 |
+| 抖音 | H.264；H.265 实验 | 支持 | 实验支持 | 平台短链与隔离 SDK |
+| 小红书 | 已知场次链接/房间号 | 官方网页入口 | 官方网页查看 | 回放区分、已知主播重绑、暗屏语音提示 |
 
-RC02 additional: experimental Douyin guest WebSocket and bounded Protobuf/gzip decoding with ack/heartbeat, official SDK runs in an isolated blank WebView with network/file access disabled and no Java bridge; current SDK/live service compatibility must be tested. Dual-room playback with manual line selection and one audible source. Four-platform official WebView browsing/login; optional Bilibili/Douyu first-party API cookie use only, no native Huya/Douyin authenticated playback or sending chat. No credentials exported. User must confirm any official page login and Android install consent.
+## 权限与隐私
 
-## Xiaohongshu (upstream v0.1.17)
-Adds a fifth live platform: Xiaohongshu official SSR data parser (no remote JS evaluation), H.264 FLV/HLS primary and backup lines, official confirmed-live FLV fallback probe, bounded response/redirect handling, room status and replay distinction, xhslink short links, room ID, official web plaza/login, favorites, audio/PiP/dual-room integration via the shared player. Full signed share URLs remain only in bounded process memory; backups contain room IDs and public host identifiers, not tokens. When a newly opened live room is verified to belong to exactly one already-favorited Xiaohongshu host, that favorite follows the new room ID while preserving its alias/group/pin. No automatic discovery of a host's next room, native Xiaohongshu search/recommend API, native chat or special voice-stage layout is claimed. Official live plaza is the fallback. Live-service compatibility requires device validation.
+- 网络：访问平台公开接口、媒体及本 fork 更新。封面与更新检查走无账号 Cookie 客户端。
+- 通知：开播提醒、后台音频控制。提醒由系统调度，不保证实时；可关闭。
+- 前台媒体服务：仅在用户主动启动后台听直播时运行。普通看播离开前台时释放媒体资源（画中画除外）。
+- 安装未知来源：只用于用户确认的应用内更新。
+- 本地数据：收藏、设置、观看记录及官方 WebView 登录凭据保存在应用范围；导出收藏不包含账号凭据或临时媒体直链。
+- 原生取流登录态默认关闭；用户明确启用时，仅向匹配的第一方平台接口使用相应会话。登录检测不代表服务端验证成功。
 
-## RC03 development
-Opt-in per-favorite live notifications using a persisted Android JobScheduler job (30-minute requested period, system may defer; six rooms per rotating batch, no immediate/live guarantees). Initial observation establishes a baseline; failed/unknown status never creates a false offline transition. Notification permission and global opt-in are required. Xiaohongshu's next-session ID still requires a newly opened verified link. Adds manually selected audio-stage/voice mode with video track disabled and a return-to-video control; no automatic placeholder detector or voice participant roster. True bandwidth savings depend on whether the provider offers separate audio. Both additions need real-device testing.
+## 已知限制
 
-## RC04 development
-Optional live-only HEVC-FLV extractor: legacy video codec 12 and single-track enhanced hvc1/hev1 video tags, hvcC, signed composition timestamps, Annex B NAL conversion, AAC/MP3, bounded parsing. Uses MediaCodec hardware decoding. Enabled only by explicit H.265 FLV preference and hardware capability; Bilibili/Douyin eligible stream selection, direct .flv, shared video/audio/dual-player factory. Ordinary AVC/HLS retain Media3 path. Enhanced multi-track, AV1, Opus and DRM are not supported by this extractor. Protocol fixtures are unit tests, real stream/device validation remains required.
+平台鉴权、签名、CDN 与弹幕协议会变动。直播不可用时可重新解析或打开官方网页；不保证任意房间画质、实时开播提醒或全部终端硬解。H.265 扩展 FLV、抖音弹幕和登录态联动均为实验功能。小红书原生发现、原生弹幕及下一场直播自动发现不具备与其他平台相同的能力。勿将桌面端四屏、发弹幕、任意网站净化等功能理解为安卓功能。
 
-RC04 additional: five-platform local login-cookie indicators (not server verification) and opt-in first-party request cookie reuse with exact HTTPS host/path scope, Bilibili Brotli and UID-aware auth, stable-duration WebSocket retry and ping, Douyin allowlisted official SDK discovery/fallback in isolated WebView. HEVC failure switches to AVC on re-resolution; decoder fallback, bounded playback buffer, compact mobile controls and non-secret diagnostics. Xiaohongshu three-sample dark-frame heuristic can suggest or optionally switch to audio mode; a dark scene may be misclassified and can be restored manually. Official-page tools allow user-triggered extraction/filtering of visible room links, chat-area text snapshots, and navigation to the actual official multi-mic stage. These do not implement private native Xiaohongshu chat, global search or participant protocols. All network/real-device behaviors remain to be verified.
+## 开发与版本验证
 
-## RC04 performance pass
-Reusable FLV packet buffer (bounded to 8 MiB) with validated, direct NAL sample writes; target Media3 allocation budgets 48 MiB for single-screen, 24 MiB per dual-screen player, 12 MiB for background audio (targets, not hard total-memory caps). Event-driven danmaku batches with a 96-entry bounded inbox, 24 latest messages per batch, 6 overlay entries per batch, up to 48 overlay items, ~30 fps drawing and precompiled keyword filtering. Recycled favorite ListView rows, 120 ms filter debounce, batched live-state UI updates; canceled discovery, room-resolution, reminder, update and chat-endpoint HTTP operations are scoped, not global cancellations. Five-second room metadata cache (12 entries), 20-minute WBI key cache, limited response bodies, shared HTTP clients, bounded optional Douyu line probes and cached hardware decoder capability. No idle watch-stat timer or permanent screen-on flag; voice detection samples are bounded. Fixed signing and update source unchanged. These are code-level optimizations, not measured device performance claims; no new R8/minification risk is introduced before device smoke tests.
+JDK 17 / SDK 35 / Gradle 8.9。运行：
 
-## RC05 mobile UI
-Native dark design system with teal accent and adaptive launcher icon; distinct watch, discovery, favorites and grouped settings pages with bottom navigation; responsive video sizing, empty/loading states, compact now-playing strip and video-track suppression while browsing. Discovery uses a lazily loaded recycled two-column grid with optional actual provider cover art, capped HTTPS-only guest image cache and cancellation. Favorites keep recycled rows and use clear platform and status labels. Existing signed identity, update repository, and feature preferences are preserved. UI/device layout and platform image availability require real-device validation.
+- gradle -p android :app:testDebugUnitTest
+- gradle -p android :app:assembleDebug :app:assembleRelease
+- gradle -p android :app:assembleMinified（独立 R8 验证变体）
 
-## RC06 mobile interaction refinement
-Discovery-first startup (configurable), room entry bottom dialog with user-initiated clipboard paste, cover-first 16:9 cards and bookmark affordances, automatic pagination at scroll end plus manual load-more, actionable loading/empty states, locally stored recent room IDs and titles, simplified playback action bar with custom tap-to-show overlay, immersive landscape system bars, portrait video aspect ratio adaptation, grouped settings and unchanged signed app identity. Direct media URLs are excluded from new recent-room storage. UI layout and actual service responses still need device verification.
+发布签名保持固定，签名材料不提交仓库。正式版须通过 [真机验收清单](RELEASE_CHECKLIST.md)；R8 试验包不能仅因构建成功就自动转正。
 
-## RC07: playback and interaction performance
-- Douyu starts with its primary playable URL; CDN/quality descriptors are resolved on demand with fresh signatures. Bounded alternatives remain available in single, dual and audio playback.
-- Favorite refresh: four concurrent room operations, at most two per platform, five-second absolute network/cache-lock deadline per operation, unknown state on timeout. Bilibili bulk endpoint is not assumed.
-- Main player reuses compatible instances but creates per-stream MediaSources and request headers. Balanced default, optional low-latency and stable buffers. A 3-second target offset is only requested for low-latency HLS live media, not FLV or replay. Codec reuse is not guaranteed. Lifecycle remembers active playback intent; no automatic restart after deliberate stop/pause or handoff to audio service. Short foreground return reuses the selected line, longer return resolves again.
-- Brightness/volume gesture HUD, overlay animation and lock, cutout-safe fullscreen controls, closeable mini playback bar, compact discovery header, swipe refresh and clear search, transient bottom feedback. Actual display layout must be verified on devices.
-- Diagnostics reports real measured room resolution, media first frame, room-to-first-frame and favorite refresh durations for the current process. Record a controlled RC06/RC07 baseline on the same device, room and network before making performance claims.
-
-## RC08: independent page and playback controllers
-- DiscoveryController owns request generation, pagination, cover cancellation and RecyclerView/ListAdapter cards. Favorite-only changes use DiffUtil payloads. FavoritesController owns persisted collection, state refresh and backup. SettingsController provides lazy settings and live status summaries. PlayerController owns resolver, player, retry/deferred-line, resume and watch-history state through UI callbacks. MainActivity retains navigation, native playback UI and system lifecycle; no artificial line-count target is enforced.
-- Startup builds only the selected page's content. Player controls and room-entry form are lazily constructed. Shared Activity-owned workers keep playback separate from browsing and storage. ComponentActivity Activity Result and OnBackPressedDispatcher replace legacy request codes in MainActivity.
-- 24 MiB TTL-bounded on-disk public cover cache, 8 MiB bitmap LRU, guest-only client with shared connection pool but no cookie/interceptor inheritance, HTTPS-only allowlisted redirects and size-based decoding. Recycled cover cards cancel obsolete requests.
-- Danmaku uses Choreographer with ~30 fps cap, stroke/fill drawing and equal-speed lane admission to prevent catch-up collision. Shared native bottom panels replace frequent choice dialogs and provide a 4-column playback action grid. Login indicators are asynchronous cached local credential detection, not authenticated-session verification.
-- RC07 signing identity, package, source and buffer profiles are unchanged. These are implementation and automated-test claims; five-platform real streams, device frame pacing, cold start and UI lifecycle still need device smoke tests. R8 and targetSdk 35 remain for the next stage.
-
-## RC09 release-candidate verification
-- Target SDK 35 and shared edge-to-edge system-bar/IME/display-cutout insets for main, dual and official web windows. Theme selector supports system/dark/light (existing installations retain dark by default); width-dependent 2–4-column discovery and two-column wide-screen watch page. Theme recreation restores selected tab and active public room identity, not temporary direct URL credentials.
-- Dual screen records active playback intent, stops both streams on background, and resumes or re-resolves on return. Temporary focus disables the other video track, keeps one audible pane and restores dual view. Reminder batches commit state and cursor once before posting notifications, suppressing repeat transitions if persistence fails. WebView cookie flush uses a worker.
-- Five provider playback parser contracts use synthetic, credential-free fixtures and the actual production parse functions; they are not captures proving remote endpoints currently work. Keep the existing signature and updater identity.
-- Separate minified build type uses R8/resource shrinking and conservative Rhino/Media3 keep rules. CI compares actual unsigned APK sizes and signs a separate candidate artifact with the pinned certificate on main. The normal Release remains unminified. Before promoting R8 or v1.0.0, verify live streams, Rhino, HEVC-FLV, all chat protocols, updates, theme/insets and dual playback on Android devices. No estimated size reduction is presented as a measured result.
-
-### RC09 R8 desktop-class compatibility
-The initial candidate build failed only in R8 because the broad Rhino keep rule retained its desktop debugger and referenced AWT/Swing (not Android APIs). Keep the interpreter/runtime and reflective built-ins, exclude Rhino desktop tools from the broad keep rule, assert the desktop debugger is discarded, and suppress only the known optional desktop API warnings. No sandbox relaxation, signing identity change, or normal Release minification is introduced.
-
-## RC09 runtime verification (android-verify)
-The independent Android 15 emulator smoke workflow runs on ordinary and minified builds, each with a temporary runner-local debug signing key (never the distribution key). Instrumentation tests verify offline launch, lazy tab navigation, room-entry dismissal, appearance switching, foreground return and cold restart, Rhino runtime signature and Java package isolation, and HLS factory reflective linkage. The workflow disables emulator network interfaces; no platform account or live token is required. Screenshots, hierarchy and runtime logs are uploaded. This does not verify real provider playback, hardware HEVC, device-specific edge-to-edge or the fixed-certificate updater. The normal RC09 release is not modified by this validation branch; promotion requires successful results and real-device smoke tests.
+[开发历史](CHANGELOG.md) · [上游项目](https://github.com/Gyf0402/yourown-live)
