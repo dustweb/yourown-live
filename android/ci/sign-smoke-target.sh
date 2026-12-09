@@ -70,8 +70,8 @@ done
 "$aapt" dump badging smoke-apks/runtime-smoke.apk > "$work/harness.badging"
 grep -q "^package: name='io.github.dustweb.yourownlive.smoke' " "$work/harness.badging"
 "$aapt" dump xmltree smoke-apks/runtime-smoke.apk AndroidManifest.xml > "$work/harness.manifest"
-grep -q 'io.github.dustweb.yourownlive.smoke.PlatformSmokeRunner' "$work/harness.manifest"
-grep -q 'targetPackage.*io.github.dustweb.yourownlive' "$work/harness.manifest"
+python3 android/ci/verify-smoke-manifest.py --self-test
+python3 android/ci/verify-smoke-manifest.py "$work/harness.manifest" || { cat "$work/harness.manifest"; exit 1; }
 (cd smoke-apks && sha256sum release.apk minified.apk runtime-smoke.apk > SHA256SUMS.txt)
 echo "All three APKs verified with the same temporary certificate."
 ls -lh smoke-apks/
