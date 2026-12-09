@@ -25,6 +25,9 @@ import java.util.concurrent.atomic.AtomicInteger
 object LiveReminders {
     const val ACTION="io.github.dustweb.yourownlive.OPEN_REMINDER"
     private const val JOB=4201
+    private val stateLock=Any()
+    @Volatile private var stateEpoch=0L
+    internal fun epoch()=stateEpoch
     internal const val CHANNEL="live_reminders"
     internal fun preferences(c:Context):SharedPreferences=c.getSharedPreferences("MainActivity",Context.MODE_PRIVATE)
     fun permitted(c:Context):Boolean=
@@ -32,9 +35,21 @@ object LiveReminders {
             c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     fun enabled(c:Context)=preferences(c).getBoolean("liveRemindersEnabled",false)
     fun setEnabled(c:Context,on:Boolean){
-        preferences(c).edit().putBoolean("liveRemindersEnabled",on).apply()
-        if(!on)preferences(c).edit().remove("reminderStates").remove("reminderCursor").apply()
+        synchronized(stateLock){
+            if(enabled(c)!=on)stateEpoch++
+            val edit=preferences(c).edit().putBoolean("liveRemindersEnabled",on)
+            if(!on)edit.remove("reminderStates").remove("reminderCursor")
+            edit.apply()
+        }
         sync(c)
+    }
+    /** Commit one batch before notifying. If persistence fails, do not
+     * emit notifications which would be replayed on the next process start. */
+    internal fun commitBatch(c:Context,epoch:Long,states:JSONObject,cursor:Int,active:()->Boolean):Boolean=synchronized(stateLock){
+        if(epoch!=stateEpoch||!active()||!enabled(c)||!permitted(c))return@synchronized false
+        val allowed=favorites(c).map{ReminderPolicy.key(it.room)}.toSet()
+        states.keys().asSequence().filter{it !in allowed}.toList().forEach{states.remove(it)}
+        preferences(c).edit().putString("reminderStates",states.toString()).putInt("reminderCursor",cursor).commit()
     }
     internal fun favorites(c:Context)=runCatching{
         FavoriteStore.decode(preferences(c).getString("favorites","[]").orEmpty()).filter{it.notifyOnLive}
@@ -77,28 +92,37 @@ class LiveReminderJob:JobService(){
     private fun active(ticket:Int)=generation.get()==ticket&&!Thread.currentThread().isInterrupted&&LiveReminders.enabled(this)&&LiveReminders.permitted(this)
     private fun poll(ticket:Int){
         val prefs=LiveReminders.preferences(this)
+        val epoch=LiveReminders.epoch()
         val favorites=LiveReminders.favorites(this)
         if(favorites.isEmpty())return
         val states=runCatching{JSONObject(prefs.getString("reminderStates","{}").orEmpty())}.getOrDefault(JSONObject())
-        val allowed=favorites.map{ReminderPolicy.key(it.room)}.toSet()
-        states.keys().asSequence().filter{it !in allowed}.toList().forEach{states.remove(it)}
         val (batch,next)=ReminderPolicy.batch(favorites,prefs.getInt("reminderCursor",0))
         val deadline=android.os.SystemClock.elapsedRealtime()+120_000
+        val notices=ArrayList<Pair<Room,String>>()
+        var processed=0
         for(favorite in batch){
-            if(!active(ticket)||android.os.SystemClock.elapsedRealtime()>=deadline)return
+            if(!active(ticket)||epoch!=LiveReminders.epoch())return
+            if(android.os.SystemClock.elapsedRealtime()>=deadline)break
             val room=favorite.room
             val status=runCatching{LiveResolver.roomStatus(room)}.getOrNull()
-            if(!active(ticket))return
-            // Re-read the user's choices before posting; opt-outs take effect immediately.
+            if(!active(ticket)||epoch!=LiveReminders.epoch())return
+            processed++
             if(LiveReminders.favorites(this).none{it.room==room})continue
             val key=ReminderPolicy.key(room)
             val previous=if(states.has(key))states.optBoolean(key)else null
             val observation=ReminderPolicy.observe(previous,status?.live)
             observation.state?.let{states.put(key,it)}
-            prefs.edit().putString("reminderStates",states.toString()).apply()
-            if(observation.notify)post(favorite,status?.title.orEmpty())
+            if(observation.notify)notices.add(room to status?.title.orEmpty())
         }
-        if(active(ticket))prefs.edit().putInt("reminderCursor",next).apply()
+        val cursor=if(processed==batch.size)next else ReminderPolicy.advance(favorites.size,prefs.getInt("reminderCursor",0),processed)
+        if(!LiveReminders.commitBatch(this,epoch,states,cursor){active(ticket)})return
+        // Recheck opt-outs immediately before posting. A cancelled job has
+        // not sent any notices before its persisted batch is committed.
+        for((room,title) in notices){
+            if(!active(ticket)||epoch!=LiveReminders.epoch())return
+            val current=LiveReminders.favorites(this).firstOrNull{it.room==room}?:continue
+            post(current,title)
+        }
     }
     private fun post(favorite:Favorite,title:String){
         val room=favorite.room

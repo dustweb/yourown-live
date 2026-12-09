@@ -11,12 +11,20 @@ import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import android.widget.*
 import android.view.ViewGroup
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class OfficialWebActivity:Activity(){
     private lateinit var web:WebView
     private lateinit var platform:Platform
     private lateinit var currentUrl:TextView
     private val ui=MobileUi(this)
+    private val cookieWorker=Executors.newSingleThreadExecutor()
+    private val flushing=AtomicBoolean(false)
+    private fun flushCookies(){
+        if(!flushing.compareAndSet(false,true))return
+        runCatching{cookieWorker.execute{try{CookieManager.getInstance().flush()}finally{flushing.set(false)}}}.onFailure{flushing.set(false)}
+    }
     private fun activeXhs()=::web.isInitialized&&platform==Platform.XIAOHONGSHU&&!isFinishing&&!isDestroyed&&allowed(Uri.parse(web.url.orEmpty()))
     private fun selectRoom(room:Room){setResult(RESULT_OK,Intent().putExtra("platform",room.platform.name).putExtra("id",room.id));finish()}
     private fun allowed(url:Uri):Boolean{
@@ -67,7 +75,7 @@ class OfficialWebActivity:Activity(){
                 }
                 return true
             }
-            override fun onPageFinished(view:WebView,url:String){currentUrl.text=Uri.parse(url).host.orEmpty();CookieManager.getInstance().flush()}
+            override fun onPageFinished(view:WebView,url:String){currentUrl.text=Uri.parse(url).host.orEmpty();flushCookies()}
         }
         root.addView(web,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));setContentView(root);ScreenInsets.bind(this,root);web.loadUrl(initial)
     }
@@ -123,7 +131,7 @@ class OfficialWebActivity:Activity(){
         }
     }
     override fun onDestroy(){
-        if(::web.isInitialized){web.stopLoading();web.destroy();CookieManager.getInstance().flush()}
-        super.onDestroy()
+        if(::web.isInitialized){web.stopLoading();web.destroy();flushCookies()}
+        ui.dismissSheet();cookieWorker.shutdown();super.onDestroy()
     }
 }

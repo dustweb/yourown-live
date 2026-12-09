@@ -8,6 +8,7 @@ object ReminderPolicy{
         if(current==null)Observation(previous,false)
         else Observation(current,previous==false&&current)
     fun key(room:Room)=room.platform.name+":"+room.id
+    fun advance(size:Int,cursor:Int,processed:Int):Int=if(size<=0)0 else ((cursor.coerceAtLeast(0).toLong()+processed.coerceAtLeast(0))%size).toInt()
     fun batch(items:List<Favorite>,cursor:Int):Pair<List<Favorite>,Int>{
         if(items.isEmpty())return emptyList<Favorite>() to 0
         val start=cursor.coerceAtLeast(0)%items.size
