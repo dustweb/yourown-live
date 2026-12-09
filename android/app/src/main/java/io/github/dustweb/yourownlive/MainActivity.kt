@@ -148,7 +148,7 @@ class MainActivity:ComponentActivity(){
         PlayerOverlayController(this,ui,{player},{result},{current},{index},{wide},{voiceOnly},
             {selectedTab==0},{chatEnabled},{favoritesController.contains(it)},{toggleFavorite(it)},
             {if(wide)rotate()else selectTab(1)},{rotate()},{chatController.toggleChat()},{choose()},
-            {sleepTimerMenu()},{settingsController?.refresh()},{showNotice(it)})
+            {sleepTimerMenu()},{player?.isPlaying==true&&playback.firstFrameMs!=null&&player?.videoFormat!=null&&!voiceOnly&&!isInPictureInPictureMode&&selectedTab==0},{settingsController?.refresh()},{showNotice(it)})
     }
     private val aspectMode get()=playerOverlay.aspectMode
     private val playerVolume get()=playerOverlay.playerVolume
@@ -495,6 +495,7 @@ class MainActivity:ComponentActivity(){
             a("定时关闭",R.drawable.ic_more){sleepTimerMenu()},
             a("画面比例："+aspectMode.label,R.drawable.ic_expand){playerOverlay.cycleAspectMode()},
             a("播放诊断",R.drawable.ic_quality){diagnostics()},
+            a("截图",R.drawable.ic_capture){playerOverlay.captureFrame()},
             a("停止播放",R.drawable.ic_close){stopPlayback(false)}
         ))
     }

@@ -39,6 +39,7 @@ internal class PlayerOverlayController(
     private val onChat:()->Unit,
     private val onQuality:()->Unit,
     private val onTimer:()->Unit,
+    private val canCapture:()->Boolean,
     private val onSettingsChanged:()->Unit,
     private val showNotice:(String)->Unit
 ){
@@ -54,6 +55,8 @@ internal class PlayerOverlayController(
     private lateinit var timerAction:Button
     private lateinit var overlayAspect:ImageButton
     private lateinit var overlayTimer:Button
+    private lateinit var overlayCapture:ImageButton
+    private lateinit var captureAction:Button
     private val hideOverlay=Runnable{setOverlayVisible(false)}
     private var rememberedVolume=1f
     var playerVolume=1f
@@ -97,8 +100,18 @@ internal class PlayerOverlayController(
         val row=row()
         aspectAction=ui.button("画面："+aspectMode.label,compact=true){cycleAspectMode()}
         timerAction=ui.button(SleepTimer.label(),compact=true){onTimer()}
-        ui.addWeight(row,aspectAction);ui.addWeight(row,timerAction)
+        captureAction=ui.button("截图",compact=true){captureFrame()}.apply{isEnabled=false}
+        ui.addWeight(row,aspectAction);ui.addWeight(row,timerAction);ui.addWeight(row,captureAction)
         return row
+    }
+    fun captureFrame(){
+        if(!::video.isInitialized||!canCapture()){showNotice("当前没有可截图的视频画面");return}
+        val surface=video.videoSurfaceView as? android.view.SurfaceView
+        if(surface==null){showNotice("当前视频输出不支持截图");return}
+        val target=player;val room=current
+        FrameCapture.capture(activity,surface,{!activity.isDestroyed&&player===target&&current==room&&canCapture()}){message->
+            if(!activity.isDestroyed&&!activity.isFinishing)showNotice(message)
+        }
     }
     fun updateTimerUi(){
         if(::timerAction.isInitialized)timerAction.text=SleepTimer.label()
@@ -133,6 +146,8 @@ internal class PlayerOverlayController(
         overlayDetails=ui.label("",11f,MobileUi.videoMuted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END;setPadding(dp(8),0,dp(8),0)}
         heading.addView(overlayDetails)
         overlayTop.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        overlayCapture=ui.iconButton(R.drawable.ic_capture,"截图",MobileUi.videoText,MobileUi.videoControl){captureFrame()}
+        overlayTop.addView(overlayCapture,LinearLayout.LayoutParams(dp(44),dp(44)))
         overlayFavorite=ui.iconButton(R.drawable.ic_nav_favorite,"收藏",MobileUi.videoText,MobileUi.videoControl){current?.let(onFavorite)}
         overlayTop.addView(overlayFavorite,LinearLayout.LayoutParams(dp(44),dp(44)))
         playerFrame.addView(overlayTop,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
@@ -162,6 +177,9 @@ internal class PlayerOverlayController(
     fun updateOverlay(){
         if(!::overlayPlay.isInitialized)return
         val p=player
+        val capture=canCapture()
+        overlayCapture.isEnabled=capture;overlayCapture.alpha=if(capture)1f else 0.4f
+        if(::captureAction.isInitialized)captureAction.isEnabled=capture
         overlayTitle.text=result?.title?:current?.platform?.label.orEmpty()
         val format=p?.videoFormat
         val quality=format?.let{if(it.width>0&&it.height>0)minOf(it.width,it.height).toString()+"P" else ""}.orEmpty()

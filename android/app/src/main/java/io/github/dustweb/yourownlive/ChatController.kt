@@ -33,7 +33,9 @@ internal class ChatController(
     private fun label(s:String,size:Float=14f)=ui.label(s,size).apply{setPadding(dp(3),dp(4),dp(3),dp(4))}
     private val chatInbox=ChatInbox()
     private val chatFlushToken=Any()
-    private val chatHistory=ArrayDeque<String>()
+    private data class ChatRow(val id:Long,val user:String,val text:String,val count:Int)
+    private val chatHistory=ArrayDeque<ChatRow>()
+    private val deduper=DanmakuDeduper()
     private var chat:ChatSession?=null
     @Volatile private var chatGeneration=0
     @Volatile var chatEnabled=false
@@ -41,7 +43,7 @@ internal class ChatController(
     var chatResumeRoom:Room?=null
     lateinit var chatBox:LinearLayout
         private set
-    private lateinit var chatText:TextView
+    private lateinit var chatText:LinearLayout
     private lateinit var chatStatus:TextView
     private lateinit var chatToggle:Button
     private lateinit var danmakuView:DanmakuView
@@ -49,13 +51,51 @@ internal class ChatController(
         if(ticket!=chatGeneration||!chatEnabled||activity.isDestroyed)return
         val messages=chatInbox.drain(ticket,24).filter{danmakuOptions.accepts(it.text)}
         if(messages.isEmpty())return
-        messages.takeLast(8).forEach{m->
-            val text=m.text.replace('\n',' ')
-            chatHistory.addLast(if(m.user.isBlank())text else m.user+"："+text)
+        val now=SystemClock.uptimeMillis()
+        val changes=LinkedHashMap<Long,DanmakuDeduper.Entry>()
+        messages.forEach{m->
+            val entry=deduper.offer(m.text,now,danmakuOptions.mergeDuplicates)
+            val old=chatHistory.firstOrNull{it.id==entry.id}
+            if(old!=null)chatHistory.remove(old)
+            chatHistory.addLast(ChatRow(entry.id,if(entry.count>1)"" else m.user,entry.text,entry.count))
             while(chatHistory.size>8)chatHistory.removeFirst()
+            val first=changes[entry.id]?.first?:entry.first
+            changes[entry.id]=entry.copy(first=first)
         }
-        chatText.text=chatHistory.joinToString("\n")
-        if(danmakuOptions.scrolling)messages.takeLast(6).forEach{danmakuView.enqueue(it.text.replace('\n',' '))}
+        renderHistory()
+        if(danmakuOptions.scrolling){
+            changes.values.filterNot{it.first}.forEach{danmakuView.updateMerged(it.id,it.display())}
+            changes.values.filter{it.first}.takeLast(6).forEach{
+                danmakuView.enqueue(it.display(),it.id,danmakuOptions.mergeDuplicates)
+            }
+        }
+    }
+    private fun renderHistory(){
+        if(!::chatText.isInitialized)return
+        chatText.removeAllViews()
+        chatHistory.forEach{entry->
+            val text=(if(entry.user.isBlank())"" else entry.user+"：")+entry.text+(if(entry.count>1)" ×"+if(entry.count>=9999)"9999+" else entry.count.toString() else "")
+            val row=ui.label(text,13f,MobileUi.muted).apply{
+                maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+                setPadding(dp(4),dp(4),dp(4),dp(4));isClickable=true;isFocusable=true
+                setOnClickListener{chatMenu(entry.text)}
+                setOnLongClickListener{chatMenu(entry.text);true}
+            }
+            chatText.addView(row)
+        }
+    }
+    private fun chatMenu(text:String){
+        ui.chooseSheet("弹幕操作",listOf("复制内容","屏蔽该词")){i->
+            if(i==0){
+                val clip=activity.getSystemService(android.content.ClipboardManager::class.java)
+                clip.setPrimaryClip(android.content.ClipData.newPlainText("弹幕",text))
+                onMessage("已复制弹幕")
+            }else{
+                val next=DanmakuFilter.appendLiteral(danmakuOptions.blocked,text)
+                if(next==null)onMessage("屏蔽规则已达上限，请先整理屏蔽词")
+                else{updateBlocked(next);onMessage("已屏蔽该词")}
+            }
+        }
     }
     fun buildOverlay(frame:FrameLayout){
         danmakuView=DanmakuView(activity).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
@@ -68,7 +108,7 @@ internal class ChatController(
     fun buildCard():LinearLayout{
         chatBox=ui.card(12).apply{visibility=View.GONE}
         chatBox.addView(ui.label("实时弹幕",16f,MobileUi.text,true));chatBox.addView(ui.gap(6))
-        chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.label("",13f,MobileUi.muted).apply{maxLines=8}
+        chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.column()
         chatBox.addView(chatStatus);chatBox.addView(ui.gap(8));chatBox.addView(chatText)
         return chatBox
     }
@@ -86,9 +126,11 @@ internal class ChatController(
         danmakuOptions=danmakuOptions.copy(blocked=value.take(2048))
         prefs.edit().putString("chatBlocked",danmakuOptions.blocked).apply()
         updateOptions()
+        chatHistory.removeAll{!danmakuOptions.accepts(it.text)};renderHistory()
         onSettingsChanged()
     }
     private fun updateOptions(){
+        deduper.clear()
         if(::danmakuView.isInitialized){
             danmakuView.options=danmakuOptions
             danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&watchVisible()&&!activity.isInPictureInPictureMode)View.VISIBLE else View.GONE
@@ -112,7 +154,7 @@ internal class ChatController(
         chatInbox.reset(ticket)
         chatBox.visibility=if(activity.isInPictureInPictureMode||wide())View.GONE else View.VISIBLE
         danmakuView.visibility=if(activity.isInPictureInPictureMode||!danmakuOptions.scrolling)View.GONE else View.VISIBLE
-        chatStatus.text="连接弹幕中";chatText.text=""
+        chatStatus.text="连接弹幕中";chatText.removeAllViews()
         chat=ChatSession(activity.applicationContext,room,{s->activity.runOnUiThread{if(ticket==chatGeneration&&chatEnabled&&!activity.isDestroyed)chatStatus.text=s}},{m->
             if(ticket==chatGeneration&&chatEnabled&&chatInbox.offer(ticket,m)){
                 chatHandler.postAtTime(Runnable{flushChat(ticket)},chatFlushToken,SystemClock.uptimeMillis()+250L)
@@ -121,7 +163,7 @@ internal class ChatController(
     }
     private fun clearChat(){
         ++chatGeneration;chat?.close();chat=null
-        chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();if(::danmakuView.isInitialized)danmakuView.clearMessages()
+        chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();deduper.clear();renderHistory();if(::danmakuView.isInitialized)danmakuView.clearMessages()
     }
     fun stopChat(clearResume:Boolean=true){
         if(clearResume)chatResumeRoom=null
@@ -146,12 +188,18 @@ internal class ChatController(
     }
     fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);onActionChanged(chatEnabled)}
     private fun loadDanmakuOptions():DanmakuOptions{
-        return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty(),prefs.getInt("chatSpeed",100).coerceIn(60,160),prefs.getInt("chatDensity",100).coerceIn(25,100))
+        return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty(),prefs.getInt("chatSpeed",100).coerceIn(60,160),prefs.getInt("chatDensity",100).coerceIn(25,100),prefs.getBoolean("chatMerge",true),prefs.getFloat("chatStroke",1.6f).coerceIn(0.8f,3f))
     }
     fun danmakuSettings(){
         val fields=ui.column().apply{setPadding(dp(16),dp(8),dp(16),dp(8))}
         val scroll=ui.styleCheck(CheckBox(activity).apply{text="显示滚动弹幕";isChecked=danmakuOptions.scrolling})
         fields.addView(scroll)
+        val merge=ui.styleCheck(CheckBox(activity).apply{text="合并两秒内重复弹幕";isChecked=danmakuOptions.mergeDuplicates})
+        fields.addView(merge)
+        val strokeValues=listOf(0.8f,1.6f,2.6f)
+        val stroke=ui.spinner(listOf("细描边","标准描边","粗描边"))
+        stroke.setSelection(strokeValues.indices.minByOrNull{kotlin.math.abs(strokeValues[it]-danmakuOptions.strokeWidthDp)}?:1)
+        fields.addView(ui.label("弹幕描边",14f));fields.addView(stroke)
         fun seek(name:String,min:Int,max:Int,value:Int):SeekBar{
             val caption=label(name+"："+value,14f)
             fields.addView(caption)
@@ -173,12 +221,10 @@ internal class ChatController(
         fields.addView(ui.label("正则支持字符类、锚点、分支和单次简单重复；复杂或无效表达式忽略。",11f,MobileUi.muted))
         val scroller=ScrollView(activity).apply{addView(fields)}
         AlertDialog.Builder(activity).setTitle("弹幕设置").setView(scroller).setPositiveButton("保存"){_,_->
-            danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048),speed.progress+60,density.progress+25)
-            prefs.edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).putInt("chatSpeed",danmakuOptions.speedPercent).putInt("chatDensity",danmakuOptions.density).apply()
-            if(::danmakuView.isInitialized){
-                danmakuView.options=danmakuOptions
-                danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&watchVisible()&&!activity.isInPictureInPictureMode)View.VISIBLE else View.GONE
-            }
+            danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048),speed.progress+60,density.progress+25,merge.isChecked,strokeValues[stroke.selectedItemPosition.coerceIn(0,2)])
+            prefs.edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).putInt("chatSpeed",danmakuOptions.speedPercent).putInt("chatDensity",danmakuOptions.density).putBoolean("chatMerge",danmakuOptions.mergeDuplicates).putFloat("chatStroke",danmakuOptions.strokeWidthDp).apply()
+            updateOptions()
+            chatHistory.removeAll{!danmakuOptions.accepts(it.text)};renderHistory()
             onSettingsChanged()
         }.setNegativeButton("取消",null).show()
     }

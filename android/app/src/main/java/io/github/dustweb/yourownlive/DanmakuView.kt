@@ -9,14 +9,14 @@ import android.view.Choreographer
 import android.view.View
 import kotlin.math.max
 
-data class DanmakuOptions(val scrolling:Boolean=true,val fontSp:Int=18,val opacity:Int=90,val area:Int=50,val blocked:String="",val speedPercent:Int=100,val density:Int=100){
+data class DanmakuOptions(val scrolling:Boolean=true,val fontSp:Int=18,val opacity:Int=90,val area:Int=50,val blocked:String="",val speedPercent:Int=100,val density:Int=100,val mergeDuplicates:Boolean=true,val strokeWidthDp:Float=1.6f){
     private val filter=DanmakuFilter(blocked)
     fun accepts(text:String)=filter.accepts(text)
 }
 class DanmakuView(context:Context):View(context){
     var options=DanmakuOptions()
         set(value){field=value;configurePaint();clearMessages()}
-    private data class Item(val text:String,val lane:Int,val start:Long,val width:Float)
+    private data class Item(var text:String,val lane:Int,val start:Long,val width:Float,val mergeId:Long?)
     private val items=ArrayList<Item>(48)
     private val newest=arrayOfNulls<Item>(12)
     private val fill=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -42,7 +42,7 @@ class DanmakuView(context:Context):View(context){
         fill.textSize=options.fontSp*resources.displayMetrics.scaledDensity
         fill.color=Color.WHITE;fill.alpha=(options.opacity*255/100).coerceIn(0,255);fill.style=Paint.Style.FILL
         outline.set(fill);outline.color=Color.BLACK;outline.alpha=fill.alpha
-        outline.style=Paint.Style.STROKE;outline.strokeJoin=Paint.Join.ROUND;outline.strokeWidth=(fill.textSize*0.10f).coerceAtLeast(1.5f)
+        outline.style=Paint.Style.STROKE;outline.strokeJoin=Paint.Join.ROUND;outline.strokeWidth=options.strokeWidthDp.coerceIn(0.8f,3f)*resources.displayMetrics.density
         lanes=max(1,(height*options.area/100f/(fill.textSize*DanmakuMotion.laneSpacing(options.density))).toInt()).coerceAtMost(12)
     }
     private fun schedule(){
@@ -63,7 +63,7 @@ class DanmakuView(context:Context):View(context){
     }
     override fun onWindowVisibilityChanged(visibility:Int){super.onWindowVisibilityChanged(visibility);if(isAttachedToWindow){if(visibility!=VISIBLE)clearMessages()else schedule()}}
     fun clearMessages(){items.clear();newest.fill(null);lastLane=0;stopFrames();invalidate()}
-    fun enqueue(text:String){
+    fun enqueue(text:String,mergeId:Long?=null,reserveCount:Boolean=false){
         if(!options.scrolling||width<=0||height<=0||!isAttachedToWindow||!isShown||!options.accepts(text))return
         val now=SystemClock.uptimeMillis()
         if(items.size>=DanmakuMotion.maxItems(options.density))return
@@ -74,8 +74,14 @@ class DanmakuView(context:Context):View(context){
         }
         if(lane<0)return
         val value=text.take(100);lastLane=(lane+1)%lanes
-        val item=Item(value,lane,now,fill.measureText(value))
+        val reserved=if(reserveCount)value+" ×9999+" else value
+        val item=Item(value,lane,now,fill.measureText(reserved),mergeId)
         newest[lane]=item;items.add(item);schedule()
+    }
+    fun updateMerged(id:Long,text:String){
+        val item=items.firstOrNull{it.mergeId==id}?:return
+        // Initial width reserves room for the largest count suffix.
+        item.text=text.take(100);invalidate()
     }
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas)

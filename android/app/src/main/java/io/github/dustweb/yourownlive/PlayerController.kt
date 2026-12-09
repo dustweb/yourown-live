@@ -133,9 +133,8 @@ internal class PlayerController(
         if(closed||!monitoring)return
         val metered=PlaybackNetwork.metered(app)
         if(metered==lastMetered)return
-        lastMetered=metered
         val active=runCatching{connectivity.activeNetwork!=null}.getOrDefault(false)
-        if(active&&autoResumeAllowed&&shouldRestore()&&(cellularGuard==CellularGuardMode.AUTO_SAVER||PlaybackNetwork.needsConsent(cellularGuard,metered))){
+        if(active&&autoResumeAllowed&&suspended==null&&shouldRestore()&&(cellularGuard==CellularGuardMode.AUTO_SAVER||PlaybackNetwork.needsConsent(cellularGuard,metered))){
             current?.let{open(it,automatic=false,forceFresh=true)}
         }
     }
@@ -156,7 +155,7 @@ internal class PlayerController(
         if(closed)return
         task?.cancel(true);task=null;val ticket=++generation
         if(PlaybackNetwork.needsConsent(cellularGuard,PlaybackNetwork.metered(app))){
-            resetPlayback();current=room;result=null;index=0;autoResumeAllowed=false;resolving=true;events.changed()
+            resetPlayback();result=null;index=0;autoResumeAllowed=false;resolving=true;events.changed()
             events.confirmMetered(room){approved->
                 if(ticket==generation&&!closed){
                     if(approved){PlaybackNetwork.accept();open(room,automatic,forceFresh,checkLive)}
@@ -290,7 +289,9 @@ internal class PlayerController(
         if(!autoResumeAllowed||retryTimeout!=null||deferredTask!=null)return
         val r=result?:return;val room=current?:return
         val ticket=generation;val sourceEpoch=playbackEpoch
-        val next=r.streams.indices.firstOrNull{r.streams[it].deferredLine==null&&r.streams[it].url !in attemptedKnown}
+        val alternatives=r.streams.indices.filter{r.streams[it].deferredLine==null&&r.streams[it].url !in attemptedKnown}
+        val preferred=PlaybackPolicy.selectStreamIndex(alternatives.map{r.streams[it]},qualityPreference,PlaybackNetwork.metered(app),cellularGuard)
+        val next=alternatives.getOrNull(preferred)
         val action=Runnable{
             retryTimeout=null
             if(closed||player!==p||ticket!=generation||sourceEpoch!=playbackEpoch||!autoResumeAllowed)return@Runnable
@@ -309,6 +310,8 @@ internal class PlayerController(
         val delay=backoff.nextDelay()
         if(delay==null){stop(false);events.message("自动重连已达上限，请手动重试");return}
         resetPlayback()
+        // Do not restore a failed stale line after a background transition.
+        result=null
         resolving=true
         val ticket=generation
         val action=Runnable{
