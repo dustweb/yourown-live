@@ -152,6 +152,11 @@ object Discovery {
         is java.io.IOException->"网络连接失败"
         else->"平台接口暂不可用或需登录"
     }
+    // The existing provider APIs expose different category IDs. Until a
+    // mapping is verified against the live provider, prefer a precise keyword
+    // and never manufacture an ID. HOT continues the original recommendation.
+    internal fun loadSection(platform:Platform,section:DiscoverySection,page:Int)=
+        load(platform,section.keywordFor(platform),page).filter{it.live}
     fun load(platform:Platform,keyword:String,page:Int=1):List<DiscoverRoom>{
         require(page in 1..20)
         val q=keyword.trim().take(80)

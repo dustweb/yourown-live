@@ -177,6 +177,7 @@ def main():
     log("STEP cold launch")
     launch(cold=True)
     require_text("发现直播")
+    require_text("全部热门")
     log("STEP discovery direct room and history")
     search_smoke()
     log("STEP favorites and player")

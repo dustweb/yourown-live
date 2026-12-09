@@ -99,7 +99,7 @@ class MainActivity:ComponentActivity(){
     private val infoSpacing=ArrayList<View>()
     private val noticeHandler=Handler(Looper.getMainLooper())
     private var activityStarted=false
-    private val chatController by lazy{
+    private val chatController:ChatController by lazy{
         ChatController(this,ui,{current},{activityStarted},{selectedTab==0},{wide},
             {::playback.isInitialized&&playback.shouldRestore()},{ensureWatchPage()},
             {refreshSplitEmpty()},{on->playerOverlay.setChatEnabled(on)},
@@ -137,7 +137,7 @@ class MainActivity:ComponentActivity(){
     private lateinit var status:TextView
     private lateinit var video:PlayerView
     private lateinit var lines:Button
-    private val playerOverlay by lazy{
+    private val playerOverlay:PlayerOverlayController by lazy{
         PlayerOverlayController(this,ui,{player},{result},{current},{index},{wide},{voiceOnly},
             {selectedTab==0},{chatEnabled},{favoritesController.contains(it)},{toggleFavorite(it)},
             {if(wide)rotate()else selectTab(1)},{rotate()},{chatController.toggleChat()},{choose()},

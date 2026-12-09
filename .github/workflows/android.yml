@@ -1,7 +1,7 @@
 name: Android CI and Release
 on:
   push:
-    branches: [main, android-verify, android-1.1.0]
+    branches: [main, android-verify, android-1.1.1]
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'
@@ -123,7 +123,7 @@ jobs:
           if-no-files-found: ignore
   sign:
     needs: build
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/android-verify' || github.ref == 'refs/heads/android-1.1.0') && github.repository == 'dustweb/yourown-live'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/android-verify' || github.ref == 'refs/heads/android-1.1.1') && github.repository == 'dustweb/yourown-live'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -258,7 +258,7 @@ jobs:
           python3 - <<'PY'
           import json,os
           run=json.load(open("run.json"))
-          if (run.get("head_sha")!=os.environ["GITHUB_SHA"] or run.get("head_branch") not in ("android-verify","android-1.1.0","main") or run.get("status")!="completed" or run.get("conclusion")!="success" or run.get("path")!=".github/workflows/android.yml"):
+          if (run.get("head_sha")!=os.environ["GITHUB_SHA"] or run.get("head_branch") not in ("android-verify","android-1.1.1","main") or run.get("status")!="completed" or run.get("conclusion")!="success" or run.get("path")!=".github/workflows/android.yml"):
               raise SystemExit("Candidate run is not a successful build of this main commit")
           jobs={j["name"]:j.get("conclusion") for j in json.load(open("jobs.json"))["jobs"]}
           required=("build","runtime","sign","upgrade (rc08)","upgrade (rc09)")

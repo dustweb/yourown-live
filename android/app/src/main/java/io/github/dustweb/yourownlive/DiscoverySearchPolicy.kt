@@ -50,12 +50,12 @@ internal object DiscoverySearchPolicy{
 internal class DiscoverySearchCache{
     data class Page(var rooms:List<DiscoverRoom> = emptyList(),var nextPage:Int=1,
                     var attempted:Boolean=false,var pending:Boolean=false,var more:Boolean=true,
-                    var failure:String?=null,var stale:Boolean=false)
+                    var failure:String?=null)
     private val pages=LinkedHashMap<Platform,Page>()
     fun page(p:Platform)=pages.getOrPut(p){Page()}
     fun reset(retain:Boolean){
         if(!retain)pages.clear()
-        else pages.replaceAll{_,old->Page(rooms=old.rooms,stale=old.rooms.isNotEmpty())}
+        else pages.replaceAll{_,old->Page(rooms=old.rooms)}
     }
     fun request(platforms:List<Platform>,append:Boolean):List<Pair<Platform,Int>> =
         platforms.filter{it!=Platform.XIAOHONGSHU&&it!=Platform.DIRECT}.mapNotNull{p->
@@ -67,7 +67,7 @@ internal class DiscoverySearchCache{
         val s=page(p)
         val old=if(number==1)emptyList() else s.rooms
         val merged=DiscoverySearchPolicy.merge(old+rooms).take(DiscoverySearchPolicy.MAX_PER_PLATFORM)
-        s.rooms=merged;s.pending=false;s.attempted=true;s.failure=null;s.stale=false
+        s.rooms=merged;s.pending=false;s.attempted=true;s.failure=null
         s.nextPage=number+1
         s.more=number<20&&merged.size<DiscoverySearchPolicy.MAX_PER_PLATFORM&&merged.size>old.size
     }
@@ -80,4 +80,26 @@ internal class DiscoverySearchCache{
     fun rooms(platforms:List<Platform>)=platforms.flatMap{page(it).rooms}
     fun pending(platforms:List<Platform>)=platforms.any{page(it).pending}
     fun more(platforms:List<Platform>)=platforms.any{it!=Platform.XIAOHONGSHU&&it!=Platform.DIRECT&&page(it).attempted&&page(it).more}
+}
+
+/** Bounded in-memory category caches. Unknown provider category IDs must
+ * not be invented: the loader uses the provider-specific keyword fallback. */
+internal enum class DiscoverySection(val label:String,val keyword:String){
+    HOT("全部热门",""),LOL("英雄联盟","英雄联盟"),HONOR("王者荣耀","王者荣耀"),
+    DOTA("DOTA2","DOTA2"),CS("CS2","CS2"),VALORANT("无畏契约","无畏契约"),
+    SINGLE("主机单机","主机单机"),ENTERTAINMENT("娱乐/颜值","颜值");
+    fun keywordFor(platform:Platform)=when{
+        this==LOL&&platform==Platform.HUYA->"英雄联盟"
+        else->keyword
+    }
+}
+internal class DiscoverySectionCache(private val limit:Int=4){
+    init{require(limit in 1..DiscoverySection.entries.size)}
+    private val entries=LinkedHashMap<DiscoverySection,DiscoverySearchCache>(8,0.75f,true)
+    fun get(section:DiscoverySection):DiscoverySearchCache{
+        val cache=entries.getOrPut(section){DiscoverySearchCache()}
+        while(entries.size>limit)entries.remove(entries.keys.first())?.cancel()
+        return cache
+    }
+    fun clear(){entries.values.forEach{it.cancel()};entries.clear()}
 }

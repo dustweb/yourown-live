@@ -39,7 +39,11 @@ internal class DiscoveryController(
     private val coverLoader=CoverLoader(activity)
     private val tasks=ArrayList<Future<*>>()
     private val tiles=ArrayList<Tile>()
-    private val cache=DiscoverySearchCache()
+    private val sectionCache=DiscoverySectionCache()
+    private var section=DiscoverySection.HOT
+    private var cache=sectionCache.get(section)
+    private lateinit var sectionScroll:HorizontalScrollView
+    private val sectionChips=ArrayList<Button>()
     private val prefs=activity.getSharedPreferences("discovery_search",Context.MODE_PRIVATE)
     private var history=runCatching{val a=JSONArray(prefs.getString("history","[]"));(0 until minOf(a.length(),12)).mapNotNull{DiscoverySearchPolicy.historyTerm(a.optString(it))}}.getOrDefault(emptyList())
     private val chips=ArrayList<Button>()
@@ -169,7 +173,7 @@ internal class DiscoveryController(
         searchBox.addView(clear,FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER_VERTICAL or Gravity.END))
         keyword.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){clear.visibility=if(s.isNullOrEmpty())View.GONE else View.VISIBLE;renderHistory()}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){clear.visibility=if(s.isNullOrEmpty())View.GONE else View.VISIBLE;renderHistory();renderSectionChips()}
             override fun afterTextChanged(s:Editable?){}
         })
         searchRow.addView(searchBox,LinearLayout.LayoutParams(0,-2,1f))
@@ -185,6 +189,13 @@ internal class DiscoveryController(
             chips.add(chip);filters.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
         }
         page.addView(filterScroll);page.addView(ui.gap(3))
+        sectionScroll=HorizontalScrollView(activity).apply{isHorizontalScrollBarEnabled=false}
+        val sectionRow=ui.row();sectionScroll.addView(sectionRow)
+        DiscoverySection.entries.forEach{item->
+            val chip=ui.button(item.label,primary=item==section,compact=true){switchSection(item)}
+            sectionChips.add(chip);sectionRow.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
+        }
+        page.addView(sectionScroll);renderSectionChips()
         historyScroll=HorizontalScrollView(activity).apply{isHorizontalScrollBarEnabled=false;visibility=View.GONE}
         historyRow=ui.row();historyScroll.addView(historyRow);page.addView(historyScroll)
         keyword.setOnFocusChangeListener{_,_->renderHistory()};renderHistory()
@@ -236,6 +247,19 @@ internal class DiscoveryController(
         return if(q.contains("://"))RoomInput.extract(q).take(4096) else q.take(80)
     }
     private fun isLinkQuery()=query.contains("://")
+    private fun effectiveKeyword(platform:Platform)=if(query.isBlank())section.keywordFor(platform) else query
+    private fun displayKeyword()=if(query.isBlank())section.keyword else query
+    private fun renderSectionChips(){
+        if(!::sectionScroll.isInitialized)return
+        sectionScroll.visibility=if(keyword.text.isNullOrEmpty())View.VISIBLE else View.GONE
+        sectionChips.forEachIndexed{i,b->ui.styleButton(b,DiscoverySection.entries[i]==section)}
+    }
+    private fun switchSection(next:DiscoverySection){
+        if(closed||!active||!keyword.text.isNullOrEmpty())return
+        if(query.isBlank()&&section==next){load();return}
+        cancelRequests();query="";section=next;cache=sectionCache.get(section)
+        directRoom=null;linkError=null;hideKeyboard();renderSectionChips();load()
+    }
     private fun saveHistory(){
         prefs.edit().putString("history",JSONArray(history).toString()).apply()
         renderHistory()
@@ -292,9 +316,12 @@ internal class DiscoveryController(
         hideKeyboard()
         if(changed||force){
             val retain=force&&!changed&&!isLinkQuery()
-            cancelRequests();cache.reset(retain);query=next
-            directRoom=null;linkError=null
+            cancelRequests()
+            if(changed){cache=if(next.isBlank())sectionCache.get(section)else DiscoverySearchCache()}
+            if(force)cache.reset(retain)
+            query=next;directRoom=null;linkError=null
         }
+        renderSectionChips()
         if(isLinkQuery()){
             if(directRoom==null&&!resolvingLink)resolveLink() else render()
         }else{
@@ -335,8 +362,9 @@ internal class DiscoveryController(
     private fun render(){
         if(closed||!active)return
         loading=resolvingLink||(!isLinkQuery()&&cache.pending(selected))
-        sectionTitle.text=if(query.isBlank())"热门" else "搜索"
-        val native=if(isLinkQuery())emptyList() else DiscoverySearchPolicy.order(cache.rooms(selected),selected,query)
+        sectionTitle.text=if(query.isBlank())(if(section==DiscoverySection.HOT)"热门" else section.label) else "搜索"
+        val word=displayKeyword()
+        val native=if(isLinkQuery())emptyList() else DiscoverySearchPolicy.order(cache.rooms(selected),selected,word)
         tiles.clear()
         directRoom?.let{tiles.add(roomTile(DiscoverRoom(it,"",""),true))}
         val direct=directRoom
@@ -346,13 +374,13 @@ internal class DiscoveryController(
         if(!isLinkQuery()){
             selected.forEach{p->
                 if(p==Platform.XIAOHONGSHU){
-                    tiles.add(Tile(p,null,if(query.isBlank())"小红书直播广场" else "小红书 · 官方搜索",if(query.isBlank())"官方网页 · 选择直播间" else "网页搜索 · 本页直播间提取",query))
+                    tiles.add(Tile(p,null,if(word.isBlank())"小红书直播广场" else "小红书 · 官方搜索",if(word.isBlank())"官方网页 · 选择直播间" else "网页搜索 · 本页直播间提取",word))
                 }else{
                     val state=cache.page(p)
                     val failure=state.failure
                     if(failure!=null)errors++
-                    if(state.attempted&&(failure!=null||query.isNotBlank()&&(state.rooms.isEmpty()||p in setOf(Platform.BILIBILI,Platform.DOUYIN)))){
-                        tiles.add(Tile(p,null,p.label+" · "+if(query.isBlank())"官方直播" else "官方搜索",failure?.let{it+" · 网页查找"}?:if(state.rooms.isEmpty())"原生搜索暂无结果 · 网页查找" else "更多结果 · 官方网页",query))
+                    if(state.attempted&&(failure!=null||word.isNotBlank()&&(state.rooms.isEmpty()||p in setOf(Platform.BILIBILI,Platform.DOUYIN)))){
+                        tiles.add(Tile(p,null,p.label+" · "+if(word.isBlank())"官方直播" else "官方搜索",failure?.let{it+" · 网页查找"}?:if(state.rooms.isEmpty())"原生搜索暂无结果 · 网页查找" else "更多结果 · 官方网页",word))
                     }
                 }
             }
@@ -383,10 +411,10 @@ internal class DiscoveryController(
         if(append&&(loading||!hasMore))return
         val requests=cache.request(selected,append)
         render()
-        val ticket=generation;val word=query
+        val ticket=generation;val category=section;val userQuery=query
         requests.forEach{(p,target)->
             tasks.add(NetworkScope.submit(worker,timeoutMillis=35_000){
-                val result=runCatching{Discovery.load(p,word,target)}
+                val result=runCatching{if(userQuery.isBlank())Discovery.loadSection(p,category,target)else Discovery.load(p,userQuery,target)}
                 activity.runOnUiThread{
                     if(ticket!=generation||!active||closed||activity.isDestroyed)return@runOnUiThread
                     result.onSuccess{cache.success(p,target,it)}.onFailure{cache.failure(p,Discovery.failureHint(it))}
@@ -399,5 +427,5 @@ internal class DiscoveryController(
         if(closed)return
         active=false;cancelRequests();coverLoader.cancelAll();loading=false;controls()
     }
-    fun close(){if(closed)return;hide();closed=true;grid.adapter=null;coverLoader.close();tiles.clear();cache.reset(false)}
+    fun close(){if(closed)return;hide();closed=true;grid.adapter=null;coverLoader.close();tiles.clear();cache.reset(false);sectionCache.clear()}
 }
