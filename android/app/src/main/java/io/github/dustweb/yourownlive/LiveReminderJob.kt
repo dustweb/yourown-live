@@ -34,6 +34,32 @@ object LiveReminders {
         (Build.VERSION.SDK_INT<33||c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)&&
             c.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     fun enabled(c:Context)=preferences(c).getBoolean("liveRemindersEnabled",false)
+    fun quietHours(c:Context)=preferences(c).getBoolean("reminderQuietHours",false)
+    fun wifiOnly(c:Context)=preferences(c).getBoolean("reminderWifiOnly",false)
+    internal fun quietNow(c:Context):Boolean{
+        val now=java.time.LocalTime.now()
+        return ReminderPolicy.inQuietHours(now.hour,now.minute,quietHours(c))
+    }
+    fun setPolicy(c:Context,quiet:Boolean,wifi:Boolean){
+        val changed=synchronized(stateLock){
+            if(quietHours(c)==quiet&&wifiOnly(c)==wifi)false
+            else{
+                stateEpoch++
+                preferences(c).edit().putBoolean("reminderQuietHours",quiet).putBoolean("reminderWifiOnly",wifi).apply()
+                true
+            }
+        }
+        // Cancel the old constraints immediately; the epoch rejects an old job
+        // even if JobScheduler has not yet delivered onStopJob.
+        if(changed){c.getSystemService(JobScheduler::class.java).cancel(JOB);sync(c)}
+    }
+    internal fun allowedNetwork(c:Context):Boolean{
+        if(!wifiOnly(c))return true
+        return runCatching{
+            val cm=c.getSystemService(android.net.ConnectivityManager::class.java)
+            cm.activeNetwork!=null&&!cm.isActiveNetworkMetered
+        }.getOrDefault(false)
+    }
     fun setEnabled(c:Context,on:Boolean){
         synchronized(stateLock){
             if(enabled(c)!=on)stateEpoch++
@@ -46,7 +72,7 @@ object LiveReminders {
     /** Commit one batch before notifying. If persistence fails, do not
      * emit notifications which would be replayed on the next process start. */
     internal fun commitBatch(c:Context,epoch:Long,states:JSONObject,cursor:Int,active:()->Boolean):Boolean=synchronized(stateLock){
-        if(epoch!=stateEpoch||!active()||!enabled(c)||!permitted(c))return@synchronized false
+        if(epoch!=stateEpoch||!active()||!enabled(c)||!permitted(c)||!allowedNetwork(c))return@synchronized false
         val allowed=favorites(c).map{ReminderPolicy.key(it.room)}.toSet()
         states.keys().asSequence().filter{it !in allowed}.toList().forEach{states.remove(it)}
         preferences(c).edit().putString("reminderStates",states.toString()).putInt("reminderCursor",cursor).commit()
@@ -63,10 +89,12 @@ object LiveReminders {
         val notifications=c.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL,"主播开播提醒",NotificationManager.IMPORTANCE_DEFAULT))
         if(notifications.getNotificationChannel(CHANNEL)?.importance==NotificationManager.IMPORTANCE_NONE){scheduler.cancel(JOB);return false}
-        if(scheduler.getPendingJob(JOB)!=null)return true
+        val network=if(wifiOnly(c))JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY
+        if(scheduler.getPendingJob(JOB)?.networkType==network)return true
+        scheduler.cancel(JOB)
         return runCatching{
             scheduler.schedule(JobInfo.Builder(JOB,ComponentName(c,LiveReminderJob::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setRequiredNetworkType(network)
                 .setPeriodic(30L*60*1000)
                 .setPersisted(true)
                 .build())==JobScheduler.RESULT_SUCCESS
@@ -79,7 +107,7 @@ class LiveReminderJob:JobService(){
     private val generation=AtomicInteger(0)
     private var task:Future<*>?=null
     override fun onStartJob(params:JobParameters):Boolean{
-        if(!LiveReminders.enabled(this)||!LiveReminders.permitted(this))return false
+        if(!LiveReminders.enabled(this)||!LiveReminders.permitted(this)||!LiveReminders.allowedNetwork(this))return false
         val ticket=generation.incrementAndGet()
         task?.cancel(true)
         task=NetworkScope.submit(worker){
@@ -89,7 +117,7 @@ class LiveReminderJob:JobService(){
         }
         return true
     }
-    private fun active(ticket:Int)=generation.get()==ticket&&!Thread.currentThread().isInterrupted&&LiveReminders.enabled(this)&&LiveReminders.permitted(this)
+    private fun active(ticket:Int)=generation.get()==ticket&&!Thread.currentThread().isInterrupted&&LiveReminders.enabled(this)&&LiveReminders.permitted(this)&&LiveReminders.allowedNetwork(this)
     private fun poll(ticket:Int){
         val prefs=LiveReminders.preferences(this)
         val epoch=LiveReminders.epoch()
@@ -121,10 +149,11 @@ class LiveReminderJob:JobService(){
         for((room,title) in notices){
             if(!active(ticket)||epoch!=LiveReminders.epoch())return
             val current=LiveReminders.favorites(this).firstOrNull{it.room==room}?:continue
-            post(current,title)
+            if(!LiveReminders.quietNow(this))post(current,title)
         }
     }
     private fun post(favorite:Favorite,title:String){
+        if(LiveReminders.quietNow(this))return
         val room=favorite.room
         val intent=Intent(this,MainActivity::class.java).setAction(LiveReminders.ACTION)
             .setData(Uri.parse("yourownlive://reminder/"+room.platform.name+"/"+Uri.encode(room.id)))

@@ -199,6 +199,8 @@ class MainActivity:ComponentActivity(){
         ThemeSettings.apply(this)
         super.onCreate(savedInstanceState)
         playback=PlayerController(applicationContext,getPreferences(MODE_PRIVATE),workers.playback,playbackEvents())
+        val installedVersion=packageManager.getPackageInfo(packageName,0).versionName.orEmpty()
+        workers.io.submit{runCatching{ApkUpdater.cleanupStale(applicationContext,installedVersion)}}
         SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
         LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
@@ -588,7 +590,7 @@ class MainActivity:ComponentActivity(){
             controller.group("账号与收藏",listOf(
                 entry("平台账号","本地网页凭据检测，不代表服务端认证",{SessionCookies.cachedLocalCount()?.let{"$it 个平台"}?:"待检测"}){loginMenu()},
                 entry("官方平台网页","直接进入各平台直播入口"){officialMenu()},
-                entry("开播提醒","为指定收藏主播启用后台查询",{if(LiveReminders.enabled(this))"已开启" else "关闭"}){reminderMenu()},
+                entry("开播提醒","约30分钟轮询 · 夜间免打扰 / 非计费网络",{if(LiveReminders.enabled(this))"已开启" else "关闭"}){reminderMenu()},
                 entry("收藏备份","JSON 导入导出，保留备注与分组"){backupMenu()},
                 entry("WebDAV 同步","HTTPS 手动同步收藏与弹幕屏蔽规则"){webDavController.show()},
                 entry("最近观看","重新打开最近浏览的直播间"){showRecentRooms()},
@@ -869,13 +871,19 @@ class MainActivity:ComponentActivity(){
     }
     private fun reminderMenu(){
         val on=LiveReminders.enabled(this)
-        AlertDialog.Builder(this).setTitle("主播开播提醒")
-            .setMessage("当前："+if(on)"已启用\n仅提醒已勾选的收藏；首次查询建立基准，确认由未开播变为开播时通知。系统约每30分钟调度一次，可能延后；每次最多查询6个主播，轮换检查。小红书需要已知场次号，不能自动发现下一场直播。" else "未启用\n启用后，在收藏的管理中勾选开播提醒。需要系统通知权限；不保证实时。")
-            .setPositiveButton(if(on)"关闭" else "启用"){_,_->
+        val chosen=booleanArrayOf(LiveReminders.quietHours(this),LiveReminders.wifiOnly(this))
+        AlertDialog.Builder(this).setTitle("主播开播提醒 · "+if(on)"已启用" else "未启用")
+            .setMultiChoiceItems(arrayOf("夜间免打扰（23:00–08:00）","仅 Wi-Fi 检查（非计费网络）"),chosen){_,i,checked->chosen[i]=checked}
+            .setPositiveButton("保存"){_,_->
+                LiveReminders.setPolicy(this,chosen[0],chosen[1]);settingsController?.refresh();status.text="开播提醒策略已保存"
+            }
+            .setNeutralButton(if(on)"关闭提醒" else "启用提醒"){_,_->
+                LiveReminders.setPolicy(this,chosen[0],chosen[1])
                 if(on){LiveReminders.setEnabled(this,false);status.text="开播提醒已关闭"}
                 else if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
                     reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }else enableReminders()
+                settingsController?.refresh()
             }.setNegativeButton("取消",null).show()
     }
     private fun enableReminders(){
@@ -1192,5 +1200,7 @@ class MainActivity:ComponentActivity(){
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
+    override fun onTrimMemory(level:Int){super.onTrimMemory(level);discoveryController?.trimMemory(level)}
+    override fun onLowMemory(){super.onLowMemory();discoveryController?.lowMemory()}
     override fun onDestroy(){meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }

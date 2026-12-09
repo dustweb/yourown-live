@@ -423,6 +423,8 @@ internal class DiscoveryController(
             })
         }
     }
+    fun trimMemory(level:Int){coverLoader.trimMemory(level)}
+    fun lowMemory(){coverLoader.lowMemory()}
     fun hide(){
         if(closed)return
         active=false;cancelRequests();coverLoader.cancelAll();loading=false;controls()

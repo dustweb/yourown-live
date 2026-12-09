@@ -1,6 +1,7 @@
 package io.github.dustweb.yourownlive
 
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -35,6 +36,7 @@ class CoverLoader(context:Context){
     private val failed=LinkedHashMap<String,Long>()
     private var closed=false
     private var generation=0
+    private var memoryEpoch=0
     companion object{
         private val hosts=listOf("hdslb.com","biliimg.com","bilivideo.com","douyucdn.cn","douyu.com","huya.com","msstatic.com","byteimg.com","douyinpic.com","douyincdn.com","douyin.com","xhscdn.com","xiaohongshu.com")
         internal fun safeUrl(raw:String):String?{
@@ -70,12 +72,13 @@ class CoverLoader(context:Context){
         cache.get(key)?.let{show(view,it);return}
         if((failed[url]?:0L)>android.os.SystemClock.elapsedRealtime())return
         val reference=WeakReference(view)
+        val requestMemoryEpoch=memoryEpoch
         val task=runCatching{NetworkScope.submit(pool,9000){
             val bitmap=runCatching{load(url,platform,size)}.getOrNull()
             if(Thread.currentThread().isInterrupted)return@submit
             handler.post{
                 if(closed||binding.generation!=generation)return@post
-                if(bitmap!=null)cache.put(key,bitmap)
+                if(bitmap!=null){if(requestMemoryEpoch==memoryEpoch)cache.put(key,bitmap)}
                 else{
                     failed[url]=android.os.SystemClock.elapsedRealtime()+30_000
                     while(failed.size>128)failed.remove(failed.keys.first())
@@ -83,15 +86,32 @@ class CoverLoader(context:Context){
                 val target=reference.get()?:return@post
                 if(target.tag===binding){
                     jobs.remove(target)
-                    if(bitmap!=null)show(target,bitmap)
+                    if(bitmap!=null)show(target,bitmap,fade=true)
                 }
             }
         }}.getOrNull()
         if(task!=null)jobs[view]=Job(binding,task)
     }
-    private fun show(view:ImageView,bitmap:Bitmap){
+    private fun show(view:ImageView,bitmap:Bitmap,fade:Boolean=false){
+        view.animate().cancel()
         view.setImageBitmap(bitmap);view.clearColorFilter();view.scaleType=ImageView.ScaleType.CENTER_CROP
+        view.alpha=if(fade)0f else 1f
+        if(fade)view.animate().alpha(1f).setDuration(120L).start()
     }
+    /** No explicit Bitmap.recycle: attached ImageViews may still use these bitmaps.
+     * Pending loads begun before memory pressure must not refill the LRU. */
+    fun trimMemory(level:Int){
+        if(closed)return
+        when{
+            level==ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN||level==ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE->{
+                ++memoryEpoch;cache.trimToSize(cache.maxSize()/2)
+            }
+            level==ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=ComponentCallbacks2.TRIM_MEMORY_BACKGROUND->{
+                ++memoryEpoch;cache.evictAll()
+            }
+        }
+    }
+    fun lowMemory(){if(!closed){++memoryEpoch;cache.evictAll()}}
     private fun load(url:String,platform:Platform,size:Int):Bitmap?{
         disk.read(url)?.let{decode(it,size)?.let{return it}}
         val bytes=download(url,platform)?:return null
@@ -128,7 +148,7 @@ class CoverLoader(context:Context){
         val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.RGB_565}
         return BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
     }
-    fun unbind(view:ImageView){jobs.remove(view)?.task?.cancel(true);view.tag=null}
+    fun unbind(view:ImageView){jobs.remove(view)?.task?.cancel(true);view.animate().cancel();view.alpha=1f;view.tag=null}
     fun cancelAll(){++generation;jobs.values.toList().forEach{it.task.cancel(true)};jobs.clear();pool.purge()}
     fun close(){closed=true;cancelAll();pool.shutdownNow();handler.removeCallbacksAndMessages(null);cache.evictAll()}
 }
