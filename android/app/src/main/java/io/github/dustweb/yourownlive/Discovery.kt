@@ -74,10 +74,10 @@ object Discovery {
     internal fun officialRoom(platform:Platform,url:String):Room?=runCatching{
         val u=URI(url)
         val host=u.host?.lowercase().orEmpty()
-        if(!u.scheme.equals("https",true)||u.userInfo!=null||u.port !in setOf(-1,443))return null
+        if(!u.scheme.equals("https",true)||u.userInfo!=null||u.port !in setOf(-1,443))return@runCatching null
         if(platform==Platform.XIAOHONGSHU){
-            val id=XhsLinks.id(u)?.takeIf{it!="home"}?:return null
-            return RoomInput.parse(url,platform).takeIf{it.id==id}
+            val id=XhsLinks.id(u)?.takeIf{it!="home"}?:return@runCatching null
+            return@runCatching RoomInput.parse(url,platform).takeIf{it.id==id}
         }
         val hosts=when(platform){
             Platform.BILIBILI->setOf("live.bilibili.com")
@@ -87,7 +87,7 @@ object Discovery {
             else->emptySet()
         }
         val id=u.path.trim('/')
-        if(host !in hosts||!id.matches(Regex("[0-9]{1,100}")))return null
+        if(host !in hosts||!id.matches(Regex("[0-9]{1,100}")))return@runCatching null
         RoomInput.parse(url,platform).takeIf{it.platform==platform&&it.id==id}
     }.getOrNull()
     internal fun failureHint(e:Throwable):String=when(e){
