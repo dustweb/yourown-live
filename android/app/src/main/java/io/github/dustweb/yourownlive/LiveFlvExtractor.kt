@@ -166,10 +166,14 @@ object PlaybackSources{
     enum class Mode(val targetMiB:Int,val minMs:Int,val maxMs:Int){
         SINGLE(48,5000,20000),DUAL(24,4000,14000),AUDIO(12,5000,18000)
     }
-    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream,mode:Mode=Mode.SINGLE):androidx.media3.exoplayer.ExoPlayer.Builder{
+    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream,mode:Mode=Mode.SINGLE,profile:BufferProfile=BufferProfile.BALANCED):androidx.media3.exoplayer.ExoPlayer.Builder{
         val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val min=if(mode==Mode.SINGLE)profile.minMs else mode.minMs
+        val max=if(mode==Mode.SINGLE)profile.maxMs else mode.maxMs
+        val start=if(mode==Mode.SINGLE)profile.startMs else 1000
+        val rebuffer=if(mode==Mode.SINGLE)profile.rebufferMs else 2500
         val load=androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(mode.minMs,mode.maxMs,1000,2500)
+            .setBufferDurationsMs(min,max,start,rebuffer)
             .setTargetBufferBytes(mode.targetMiB*1024*1024)
             .setPrioritizeTimeOverSizeThresholds(false).build()
         return androidx.media3.exoplayer.ExoPlayer.Builder(context,renderers).setMediaSourceFactory(factory(data,stream)).setLoadControl(load)
@@ -177,4 +181,18 @@ object PlaybackSources{
     fun factory(data:DataSource.Factory,stream:Stream):DefaultMediaSourceFactory=
         if(stream.enhancedFlv&&!stream.hls)DefaultMediaSourceFactory(data,ExtractorsFactory{arrayOf<Extractor>(LiveFlvExtractor())})
         else DefaultMediaSourceFactory(data)
+    fun item(stream:Stream,profile:BufferProfile=BufferProfile.BALANCED,replay:Boolean=false,direct:Boolean=false):androidx.media3.common.MediaItem{
+        return androidx.media3.common.MediaItem.Builder().setUri(stream.url).apply{
+            if(stream.hls)setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+            PlaybackPolicy.targetLiveOffsetMs(profile,stream.hls,replay,direct)?.let{target->
+                setLiveConfiguration(androidx.media3.common.MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(target).setMinPlaybackSpeed(0.98f).setMaxPlaybackSpeed(1.05f).build())
+            }
+        }.build()
+    }
+    fun source(stream:Stream,profile:BufferProfile=BufferProfile.BALANCED,replay:Boolean=false,direct:Boolean=false):androidx.media3.exoplayer.source.MediaSource{
+        val data=androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(LiveResolver.client)
+            .setDefaultRequestProperties(stream.headers)
+        return factory(data,stream).createMediaSource(item(stream,profile,replay,direct))
+    }
 }
