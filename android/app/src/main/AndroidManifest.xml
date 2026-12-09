@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <application android:label="YourOwn Live" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Theme.YourOwnLive" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true">
+    <application android:label="YourOwn Live" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Theme.YourOwnLive" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:supportsRtl="true" android:enableOnBackInvokedCallback="true">
         <service android:name=".LiveReminderJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <service android:name=".AudioService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">

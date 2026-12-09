@@ -11,6 +11,20 @@ import okhttp3.Response
  */
 object SessionCookies {
     @Volatile var enabled=false
+    @Volatile private var localSnapshot:Map<Platform,Boolean>?=null
+    @Volatile private var snapshotAt=0L
+    private var snapshotEpoch=0
+    @Synchronized fun invalidateLocalLogins(){++snapshotEpoch;localSnapshot=null;snapshotAt=0L}
+    fun cachedLocalLogin(platform:Platform):Boolean?=localSnapshot?.get(platform)
+    fun cachedLocalCount():Int?=localSnapshot?.values?.count{it}
+    fun refreshLocalLogins(force:Boolean=false):Map<Platform,Boolean>{
+        val now=android.os.SystemClock.elapsedRealtime()
+        localSnapshot?.takeIf{!force&&now-snapshotAt in 0..60000}?.let{return it}
+        val ticket=synchronized(this){snapshotEpoch}
+        val fresh=Platform.entries.filter{it!=Platform.DIRECT}.associateWith{localLogin(it)}
+        synchronized(this){if(ticket==snapshotEpoch){localSnapshot=fresh;snapshotAt=android.os.SystemClock.elapsedRealtime()}}
+        return localSnapshot.orEmpty()
+    }
     private val bili=setOf("SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","buvid3","buvid4","b_nut","LIVE_BUVID","bili_ticket")
     private val douyu=setOf("acf_auth","dy_auth","acf_uid","dy_did","acf_did","acf_username","acf_ltkid")
     private val huya=setOf("yyuid","udb_uid","username")
@@ -22,7 +36,7 @@ object SessionCookies {
             if(at<=0)null else part.substring(0,at).takeIf{key->key in allow}?.let{key->key to part.substring(at+1)}
         }.filter{(_,v)->v.isNotBlank()&&v.length<=8192&&!v.contains('\r')&&!v.contains('\n')}.toMap()}.getOrDefault(emptyMap())
     }
-    fun localLogin(platform:Platform):Boolean=when(platform){
+    private fun localLogin(platform:Platform):Boolean=when(platform){
         Platform.BILIBILI->read("https://api.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true||read("https://live.bilibili.com/",bili)["SESSDATA"]?.isNotBlank()==true
         Platform.HUYA->read("https://www.huya.com/",huya).keys.any{it in setOf("yyuid","udb_uid")}
         Platform.DOUYU->read("https://www.douyu.com/",douyu).keys.any{it in setOf("acf_auth","dy_auth")}
