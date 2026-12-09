@@ -39,7 +39,7 @@ def foreground():
     return "\n".join(matches)
 
 
-def tree():
+def dump_tree():
     # Clear the previous dump first so a failed dump cannot produce a
     # stale positive result. Keep the last real hierarchy for diagnostics.
     adb("shell", "rm", "-f", DUMP)
@@ -49,6 +49,78 @@ def tree():
     xml = adb("exec-out", "cat", DUMP, timeout=10)
     (RESULTS / "last-window.xml").write_text(xml, encoding="utf-8")
     return ET.fromstring(xml)
+
+
+
+# Only this exact, evidenced *foreign system process* ANR can be recovered.
+# Do not dismiss our app's ANR/crash, permission dialogs or arbitrary errors.
+LAUNCHER_ANR_TITLE = "Pixel Launcher isn't responding"
+MAX_LAUNCHER_ANR_RECOVERIES = 2
+launcher_anr_recoveries = 0
+
+
+def launcher_anr_close(root):
+    android_nodes = [n for n in root.iter("node") if n.get("package") == "android"]
+    buttons = [n for n in android_nodes if n.get("resource-id") in
+               ("android:id/aerr_close", "android:id/aerr_wait", "android:id/aerr_restart")]
+    if not buttons:
+        return None
+    titles = [n.get("text", "") for n in android_nodes if
+              n.get("resource-id") == "android:id/alertTitle"]
+    if titles != [LAUNCHER_ANR_TITLE]:
+        raise AssertionError("Unexpected Android crash/ANR dialog: " + repr(titles))
+    close = [n for n in buttons if n.get("resource-id") == "android:id/aerr_close"
+             and n.get("enabled") == "true" and n.get("clickable") == "true"]
+    if len(close) != 1:
+        raise AssertionError("Pixel Launcher ANR has no unambiguous Close app action")
+    return close[0]
+
+
+def recover_launcher_anr(root, button):
+    global launcher_anr_recoveries
+    if launcher_anr_recoveries >= MAX_LAUNCHER_ANR_RECOVERIES:
+        raise AssertionError("Pixel Launcher ANR exceeded bounded recovery limit")
+    launcher_anr_recoveries += 1
+    evidence = RESULTS / ("launcher-anr-" + str(launcher_anr_recoveries))
+    evidence.with_suffix(".xml").write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
+    with evidence.with_suffix(".png").open("wb") as image:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=image,
+                       stderr=subprocess.DEVNULL, timeout=10, check=False)
+    before = foreground()
+    log("RECOVER external Pixel Launcher ANR #" + str(launcher_anr_recoveries) +
+        "; foreground=" + before)
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", button.get("bounds", ""))
+    if not match:
+        raise AssertionError("Missing launcher ANR close bounds")
+    x1, y1, x2, y2 = map(int, match.groups())
+    if x2 <= x1 or y2 <= y1:
+        raise AssertionError("Invalid launcher ANR close bounds")
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    deadline = time.monotonic() + 20
+    relaunched = False
+    while time.monotonic() < deadline:
+        time.sleep(.5)
+        try:
+            current = dump_tree()
+        except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+            continue
+        if launcher_anr_close(current) is not None:
+            continue  # Never repeatedly click the same blocked dialog.
+        if PACKAGE + "/" not in foreground() and not relaunched:
+            # Resume the same app/task without force-stop or clearing data.
+            launch(cold=False)
+            relaunched = True
+            continue
+        if any(n.get("package") == PACKAGE for n in current.iter("node")):
+            log("PASS external launcher dialog dismissed; real app UI recovered")
+            return current
+    raise AssertionError("External launcher dialog recovery did not restore target UI")
+
+
+def tree():
+    root = dump_tree()
+    close = launcher_anr_close(root)
+    return recover_launcher_anr(root, close) if close is not None else root
 
 
 def matching(root, value, attribute="text"):

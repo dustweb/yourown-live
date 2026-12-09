@@ -47,6 +47,8 @@ jobs:
           fi
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - name: Verify narrow emulator launcher ANR policy
+        run: python3 -m unittest discover -s android/ci -p 'test_ui_smoke.py'
       - name: Test and build final R8 release
         run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :runtime-smoke:assembleRelease
       - name: Verify APK size and prepare independent runtime test
