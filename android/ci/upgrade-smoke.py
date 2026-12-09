@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Exercise a real fixed-signature RC08/RC09 -> 1.0.0 upgrade on an emulator.
+
+All old data is created through the old application's actual UI, offline.
+The test never clears app data between the old and new APK installations.
+"""
+import importlib.util
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("ui_smoke", Path(__file__).with_name("ui-smoke.py"))
+ui = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ui)
+
+ROOM = "987654321"
+ALIAS = "UpgradeAlias"
+GROUP = "UpgradeGroup"
+
+
+def tap_editor(index):
+    end = time.monotonic() + ui.TIMEOUT
+    last = ""
+    while time.monotonic() < end:
+        try:
+            editors = [n for n in ui.tree().iter("node")
+                       if n.get("package") == ui.PACKAGE
+                       and n.get("class") == "android.widget.EditText"]
+            if len(editors) > index:
+                match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", editors[index].get("bounds", ""))
+                if match:
+                    x1, y1, x2, y2 = map(int, match.groups())
+                    if x2 > x1 and y2 > y1:
+                        ui.adb("shell", "input", "tap", str((x1 + x2)//2), str((y1 + y2)//2))
+                        return
+            last = f"Found {len(editors)} editors"
+        except Exception as exc:
+            last = repr(exc)
+        time.sleep(.25)
+    raise AssertionError(f"Missing editor {index}: {last}")
+
+
+def hide_ime_if_visible():
+    state = ui.adb("shell", "dumpsys", "input_method", check=False)
+    if re.search(r"\bmInputShown=true\b|\bmIsInputViewShown=true\b", state):
+        ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
+def enter(index, text):
+    tap_editor(index)
+    ui.adb("shell", "input", "text", text)
+    ui.require_text(text)
+    hide_ime_if_visible()
+
+
+def verify_favorite():
+    ui.tab("收藏")
+    ui.require_text("关注的直播间")
+    ui.require_text("★ " + ALIAS)
+    ui.require_text("B站 · " + ROOM + " · " + GROUP)
+
+
+def verify_settings(theme):
+    ui.tab("设置")
+    ui.require_text("播放缓冲")
+    ui.require_text("稳定")
+    if theme is not None:
+        ui.require_text("主题")
+        ui.require_text(theme)
+
+
+def seed_old(previous):
+    ui.launch(cold=True)
+    ui.require_text("发现直播")
+    ui.tap("添加直播间", "content-desc")
+    ui.require_text("粘贴")
+    enter(0, ROOM)
+    ui.tap("仅收藏")
+    ui.require_text("关注的直播间")
+    ui.require_text(ROOM)
+    ui.tap("管理收藏", "content-desc")
+    ui.require_text("管理收藏")
+    enter(0, ALIAS)
+    enter(1, GROUP)
+    ui.tap("置顶")
+    ui.tap("保存")
+    ui.gone("保存")
+    verify_favorite()
+    ui.tab("设置")
+    ui.tap("播放缓冲")
+    ui.require_text("播放缓冲策略")
+    ui.tap("稳定")
+    ui.gone("播放缓冲策略")
+    ui.require_text("稳定")
+    if previous == "rc09":
+        ui.theme("浅色")
+    # Confirm old state has actually survived a fresh process before upgrading.
+    ui.launch(cold=True)
+    ui.require_text("发现直播")
+    verify_favorite()
+    verify_settings("浅色" if previous == "rc09" else None)
+    ui.log("PASS old persisted favorite, group, pin and settings")
+
+
+def assert_version(version, code):
+    details = ui.adb("shell", "dumpsys", "package", ui.PACKAGE)
+    if not re.search(r"\bversionCode=" + str(code) + r"\b", details):
+        raise AssertionError("Installed versionCode mismatch")
+    if not re.search(r"\bversionName=" + re.escape(version) + r"\s*$", details, re.M):
+        raise AssertionError("Installed versionName mismatch")
+
+
+def main():
+    previous = os.environ["PREVIOUS"]
+    if previous not in ("rc08", "rc09"):
+        raise ValueError("Unknown baseline")
+    old_version = "1.0.0-" + previous
+    old_code = 10007 if previous == "rc08" else 10008
+    old = Path("upgrade-old") / f"YourOwn-Live-Android-{old_version}.apk"
+    new = Path("signed") / "YourOwn-Live-Android-1.0.0.apk"
+    ui.RESULTS.mkdir(exist_ok=True)
+    ui.log("STEP install signed " + old_version)
+    # A separate, clean emulator is used for each baseline. Never operate on a
+    # user's phone or delete an existing installation on a physical device.
+    output = ui.adb("install", str(old), timeout=90)
+    if "Success" not in output:
+        raise AssertionError("Old APK installation failed: " + output)
+    assert_version(old_version, old_code)
+    ui.adb("shell", "svc", "wifi", "disable")
+    ui.adb("shell", "svc", "data", "disable")
+    ui.adb("shell", "input", "keyevent", "82")
+    ui.adb("shell", "wm", "dismiss-keyguard", check=False)
+    ui.adb("logcat", "-c")
+    seed_old(previous)
+    ui.adb("shell", "am", "force-stop", ui.PACKAGE)
+    ui.log("STEP same-certificate in-place APK upgrade; retain app data")
+    output = ui.adb("install", "-r", str(new), timeout=90)
+    if "Success" not in output:
+        raise AssertionError("Upgrade installation failed: " + output)
+    assert_version("1.0.0", 10009)
+    ui.launch(cold=True)
+    ui.require_text("发现直播")
+    verify_favorite()
+    verify_settings("浅色" if previous == "rc09" else "深色")
+    ui.log("PASS retained favorite, group, pin, buffer and appearance")
+    ui.log("UPGRADE_SMOKE_OK " + previous)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        ui.log("UPGRADE_SMOKE_FAILED: " + repr(exc))
+        try:
+            ui.log("Final foreground: " + ui.foreground())
+        except Exception:
+            pass
+        raise
