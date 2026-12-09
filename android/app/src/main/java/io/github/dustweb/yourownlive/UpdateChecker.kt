@@ -1,6 +1,7 @@
 package io.github.dustweb.yourownlive
 
 import okhttp3.OkHttpClient
+import okhttp3.CookieJar
 import okhttp3.Request
 import org.json.JSONArray
 import java.util.concurrent.TimeUnit
@@ -20,8 +21,12 @@ object UpdateChecker {
         return aa.zip(bb).firstOrNull{it.first!=it.second}?.let{it.first.compareTo(it.second)}?:0
     }
     data class Update(val version:String,val page:String)
+    internal val updateClient:OkHttpClient by lazy{
+        OkHttpClient.Builder().connectionPool(LiveResolver.client.connectionPool)
+            .cookieJar(CookieJar.NO_COOKIES).callTimeout(12,TimeUnit.SECONDS).build()
+    }
     fun latest(current:String):Update?{
-        val client=OkHttpClient.Builder().callTimeout(12,TimeUnit.SECONDS).build()
+        val client=updateClient
         val req=Request.Builder().url(API).header("Accept","application/vnd.github+json").build()
         val array=client.scopedCall(req).execute().use{response->
             check(response.isSuccessful){"检查更新 HTTP "+response.code}

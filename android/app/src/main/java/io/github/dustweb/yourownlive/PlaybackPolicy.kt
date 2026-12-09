@@ -20,3 +20,14 @@ object PlaybackPolicy{
     fun targetLiveOffsetMs(profile:BufferProfile,hls:Boolean,replay:Boolean,direct:Boolean):Long?=
         if(hls&&!replay&&!direct&&profile==BufferProfile.LOW_LATENCY)3000L else null
 }
+
+
+/** The remembered intent is bound to the original room. Never restart chat
+ * for a paused/stopped player, another room, or an invisible watch tab. */
+internal object ChatResumePolicy{
+    private val supported=setOf(Platform.BILIBILI,Platform.DOUYU,Platform.HUYA,Platform.DOUYIN)
+    fun capture(room:Room?,enabled:Boolean,resuming:Boolean):Room?=
+        room?.takeIf{enabled&&resuming&&it.platform in supported}
+    fun canRestore(saved:Room?,current:Room?,watchVisible:Boolean,foreground:Boolean,resuming:Boolean)=
+        saved!=null&&saved==current&&watchVisible&&foreground&&resuming&&saved.platform in supported
+}

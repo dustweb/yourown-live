@@ -129,6 +129,8 @@ class MainActivity:ComponentActivity(){
     private var chat:ChatSession?=null
     @Volatile private var chatGeneration=0
     @Volatile private var chatEnabled=false
+    private var chatResumeRoom:Room?=null
+    private var activityStarted=false
     private lateinit var chatBox:LinearLayout
     private lateinit var chatText:TextView
     private lateinit var chatStatus:TextView
@@ -295,12 +297,18 @@ class MainActivity:ComponentActivity(){
         val shared=intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION
         receiveShare(intent)
         if(!shared)savedInstanceState?.getString("restoreRoom")?.let{id->
-            runCatching{RoomInput.parse(id,Platform.valueOf(savedInstanceState.getString("restorePlatform").orEmpty()))}.onSuccess{open(it,true)}
+            runCatching{RoomInput.parse(id,Platform.valueOf(savedInstanceState.getString("restorePlatform").orEmpty()))}.onSuccess{room->
+                if(savedInstanceState.getBoolean("restoreChat",false))chatResumeRoom=ChatResumePolicy.capture(room,true,true)
+                open(room,true)
+            }
         }
     }
     override fun onSaveInstanceState(out:Bundle){
         out.putInt("tab",selectedTab);out.putBoolean("fullscreen",explicitFullscreen)
-        if(::playback.isInitialized&&playback.shouldRestore())current?.takeIf{it.platform!=Platform.DIRECT}?.let{out.putString("restorePlatform",it.platform.name);out.putString("restoreRoom",it.id)}
+        if(::playback.isInitialized&&playback.shouldRestore())current?.takeIf{it.platform!=Platform.DIRECT}?.let{
+            out.putString("restorePlatform",it.platform.name);out.putString("restoreRoom",it.id)
+            out.putBoolean("restoreChat",ChatResumePolicy.capture(it,chatEnabled||chatResumeRoom==it,true)!=null)
+        }
         super.onSaveInstanceState(out)
     }
     private fun autoFullscreen(config:Configuration)=config.orientation==Configuration.ORIENTATION_LANDSCAPE&&!LayoutPolicy.wideDevice(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp)
@@ -781,6 +789,7 @@ class MainActivity:ComponentActivity(){
             updateScreenAwake(it)
             if(index==0)startVoiceProbe(it)else voiceProbe.stop()
         }
+        if(index==0)restoreChatIfReady()
     }
     private fun applyPageLayout(){
         if(!::navBar.isInitialized)return
@@ -902,9 +911,11 @@ class MainActivity:ComponentActivity(){
     override fun onPictureInPictureModeChanged(inPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
         if(inPictureInPictureMode){
-            if(selectedTab!=0)selectTab(0);danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
+            if(selectedTab!=0)selectTab(0)
+            suspendChat(playback.shouldRestore());danmakuView.clearMessages();voiceProbe.stop();voiceHint.visibility=View.GONE
         }else wide=explicitFullscreen||autoFullscreen(newConfig)
         applyPageLayout()
+        if(!inPictureInPictureMode)restoreChatIfReady()
     }
     private fun toggleChat(){
         val room=current
@@ -913,7 +924,7 @@ class MainActivity:ComponentActivity(){
             status.text="原生弹幕目前支持B站、斗鱼、虎牙和抖音；小红书请使用官方网页"
             return
         }
-        chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(room)
+        chatResumeRoom=null;chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(room)
     }
     private fun startChat(room:Room){
         clearChat()
@@ -934,7 +945,27 @@ class MainActivity:ComponentActivity(){
         ++chatGeneration;chat?.close();chat=null
         chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();if(::danmakuView.isInitialized)danmakuView.clearMessages()
     }
-    private fun stopChat(){chatEnabled=false;refreshSplitEmpty();clearChat();if(::chatBox.isInitialized)chatBox.visibility=View.GONE;if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE;updateChatAction()}
+    private fun stopChat(clearResume:Boolean=true){
+        if(clearResume)chatResumeRoom=null
+        chatEnabled=false;refreshSplitEmpty();clearChat()
+        if(::chatBox.isInitialized)chatBox.visibility=View.GONE
+        if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE
+        updateChatAction()
+    }
+    private fun suspendChat(willResume:Boolean){
+        chatResumeRoom=ChatResumePolicy.capture(current,chatEnabled||chatResumeRoom==current&&current!=null,willResume)
+        stopChat(clearResume=false)
+    }
+    private fun restoreChatIfReady(){
+        val pending=chatResumeRoom?:return
+        if(!::playback.isInitialized||!activityStarted||isInPictureInPictureMode)return
+        if(current!=pending||!playback.shouldRestore()||AudioService.active){chatResumeRoom=null;return}
+        if(!ChatResumePolicy.canRestore(pending,current,selectedTab==0,true,playback.shouldRestore()))return
+        chatResumeRoom=null
+        if(!chatEnabled){
+            ensureWatchPage();chatEnabled=true;refreshSplitEmpty();updateChatAction();startChat(pending)
+        }
+    }
     private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else Color.WHITE)}
     private fun loadDanmakuOptions():DanmakuOptions{
         val prefs=getPreferences(MODE_PRIVATE)
@@ -1199,7 +1230,7 @@ class MainActivity:ComponentActivity(){
         }
         override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
             ensureWatchPage()
-            if(changed){voiceOnly=false;voiceSuppressed=false}
+            if(changed){voiceOnly=false;voiceSuppressed=false;if(chatResumeRoom!=room)chatResumeRoom=null}
             videoRatio=16f/9f
             if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
             if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
@@ -1231,6 +1262,7 @@ class MainActivity:ComponentActivity(){
             if(!wide&&!isInPictureInPictureMode&&::playerFrame.isInitialized)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
         }
         override fun playWhenReady(player:ExoPlayer,ready:Boolean){
+            if(!ready&&!playback.shouldRestore())chatResumeRoom=null
             if(::voicePause.isInitialized)voicePause.text=if(ready)"暂停" else "继续"
             if(!ready||overlayVisible)showOverlay()
         }
@@ -1323,16 +1355,19 @@ class MainActivity:ComponentActivity(){
         applyPageLayout()
     }
     override fun onStart(){
-        super.onStart()
+        super.onStart();activityStarted=true
         if(selectedTab==1)discoveryController?.show()
         if(selectedTab==3)showSettings()
         playback.resume(!AudioService.active&&!isInPictureInPictureMode)
+        restoreChatIfReady()
     }
     override fun onStop(){
-        super.onStop();discoveryController?.hide();favoritesController.cancelRefresh()
-        if(isInPictureInPictureMode){stopChat();updateChatAction();return}
-        stopChat();updateChatAction();++inputRequest;shortTask?.cancel(true)
-        val resume=playback.suspend(!AudioService.active)
+        super.onStop();activityStarted=false;discoveryController?.hide();favoritesController.cancelRefresh()
+        suspendChat(playback.shouldRestore()&&!AudioService.active&&!isFinishing)
+        if(isInPictureInPictureMode)return
+        ++inputRequest;shortTask?.cancel(true)
+        val resume=playback.suspend(!AudioService.active&&!isFinishing)
+        if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
     override fun onDestroy(){entryDialog?.dismiss();ui.dismissSheet();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
