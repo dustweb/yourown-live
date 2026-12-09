@@ -237,31 +237,50 @@ internal class DiscoveryController(
     private fun fetch(reset:Boolean){
         if(closed||!active||(!reset&&(loading||!hasMore||pageNumber>=20||tiles.size>=200))){swipe.isRefreshing=false;return}
         cancelRequests()
-        val hadTiles=tiles.isNotEmpty()
+        val newQuery=if(reset)keyword.text.toString().trim().take(80)else query
+        val newPlatforms=if(reset){if(platformIndex==0)platforms else listOf(platforms[platformIndex-1])}else selected
+        val preserve=reset&&tiles.isNotEmpty()&&DiscoveryRefresh.sameQuery(query,newQuery,selected,newPlatforms)
+        val old=if(preserve)tiles.toList()else emptyList()
+        val oldPage=pageNumber
+        val oldMore=hasMore
+        val staged=if(preserve)ArrayList<Tile>()else tiles
+        val stagedSeen=if(preserve)HashSet<Room>()else seen
+        val failed=HashSet<Platform>()
         if(reset){
-            pageNumber=1;query=keyword.text.toString().trim().take(80)
-            selected=if(platformIndex==0)platforms else listOf(platforms[platformIndex-1])
-            tiles.clear();seen.clear();emptyPanel.visibility=View.GONE
+            pageNumber=1;query=newQuery;selected=newPlatforms
+            if(!preserve){tiles.clear();seen.clear();adapter.submitList(List(6){i->Tile(Platform.DIRECT,null," "," ",placeholder=i)})}
+            emptyPanel.visibility=View.GONE
             sectionTitle.text=if(query.isBlank())"热门" else "搜索"
-            adapter.submitList(List(6){i->Tile(Platform.DIRECT,null," "," ",placeholder=i)})
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(keyword.windowToken,0)
         }else pageNumber++
         val ticket=++generation;val target=pageNumber;val word=query
         var remaining=selected.size;var errors=0;var nativeResults=0
-        loading=true;loaded=false;hasMore=false;swipe.isRefreshing=reset&&hadTiles;controls()
-        summary.text="正在加载第 "+target+" 页…"
+        loading=true;loaded=false;hasMore=false;swipe.isRefreshing=preserve;controls()
+        summary.text=if(preserve)"正在刷新，保留当前直播列表…" else "正在加载第 "+target+" 页…"
         fun publish(){
-            if(tiles.isNotEmpty())publishTiles()
-            summary.text=if(remaining>0)"已加载 "+seen.size+" 个 · 查询中…" else "已加载 "+seen.size+" 个直播间"+if(errors>0)" · "+errors+" 个接口暂不可用" else ""
-            if(remaining==0){
-                loading=false;loaded=true;hasMore=pageNumber<20&&tiles.size<200&&nativeResults>0;controls()
-                publishTiles()
-                if(tiles.isEmpty())showEmpty(if(errors>0)"暂时无法获取直播" else "暂未找到直播间",if(errors>0)"可刷新重试，或使用官方网页" else "试试其他平台或关键词")
+            if(!preserve&&staged.isNotEmpty())publishTiles()
+            if(remaining>0){
+                if(!preserve)summary.text="已加载 "+stagedSeen.size+" 个 · 查询中…"
+                return
             }
+            if(preserve){
+                val merged=DiscoveryRefresh.merge(old,staged,failed,{it.platform},{it.identity})
+                tiles.clear();tiles.addAll(merged)
+                seen.clear();tiles.mapNotNullTo(seen){it.room?.room}
+                // When all native lookups fail retain the previous pagination.
+                if(selected.filter{it!=Platform.XIAOHONGSHU}.let{it.isNotEmpty()&&failed.containsAll(it)}){
+                    pageNumber=oldPage
+                }
+            }
+            loading=false;loaded=true
+            hasMore=pageNumber<20&&tiles.size<200&&(nativeResults>0||(preserve&&failed.isNotEmpty()&&oldMore))
+            controls();publishTiles()
+            summary.text="已加载 "+seen.size+" 个直播间"+if(errors>0)" · "+errors+" 个接口暂不可用"+if(preserve)"，保留旧结果" else "" else ""
+            if(tiles.isEmpty())showEmpty(if(errors>0)"暂时无法获取直播" else "暂未找到直播间",if(errors>0)"可刷新重试，或使用官方网页" else "试试其他平台或关键词")
         }
         selected.forEach{p->
             if(p==Platform.XIAOHONGSHU){
-                if(reset)tiles.add(Tile(p,null,"小红书直播广场","官方网页 · 选择直播间",word))
+                if(reset&&staged.size<200)staged.add(Tile(p,null,"小红书直播广场","官方网页 · 选择直播间",word))
                 remaining--;publish();return@forEach
             }
             tasks.add(NetworkScope.submit(worker){
@@ -272,12 +291,12 @@ internal class DiscoveryController(
                     result.onSuccess{rooms->
                         nativeResults+=rooms.size
                         for(room in rooms){
-                            if(tiles.size>=200)break
-                            if(seen.add(room.room))tiles.add(Tile(p,room,room.title.ifBlank{"直播间 "+room.room.id},room.anchor.ifBlank{room.room.id}))
+                            if(staged.size>=200)break
+                            if(stagedSeen.add(room.room))staged.add(Tile(p,room,room.title.ifBlank{"直播间 "+room.room.id},room.anchor.ifBlank{room.room.id}))
                         }
                     }.onFailure{
-                        errors++
-                        if(tiles.size<200&&tiles.none{it.platform==p&&it.room==null})tiles.add(Tile(p,null,p.label+" · 官方直播","原生接口暂不可用",word))
+                        errors++;failed.add(p)
+                        if(staged.size<200&&old.none{it.platform==p}&&staged.none{it.platform==p&&it.room==null})staged.add(Tile(p,null,p.label+" · 官方直播","原生接口暂不可用",word))
                     }
                     remaining--;publish()
                 }

@@ -61,6 +61,7 @@ class MainActivity:ComponentActivity(){
     private var discoveryController:DiscoveryController?=null
     private val ui=MobileUi(this)
     private var selectedTab=1
+    private lateinit var backCallback:OnBackPressedCallback
     private var entryDialog:Dialog?=null
     private lateinit var entryFeedback:TextView
     private lateinit var entrySubmit:Button
@@ -273,15 +274,14 @@ class MainActivity:ComponentActivity(){
             override fun afterTextChanged(s:Editable?){}
         })
         val start=getPreferences(MODE_PRIVATE).getInt("startTab",1).coerceIn(0,2)
-        onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){
+        backCallback=object:OnBackPressedCallback(false){
             override fun handleOnBackPressed(){
                 if(wide&&playerLocked){togglePlayerLock();return}
                 if(wide){rotate();return}
                 if(selectedTab!=1){selectTab(1);return}
-                isEnabled=false
-                try{onBackPressedDispatcher.onBackPressed()}finally{isEnabled=true}
             }
-        })
+        }
+        onBackPressedDispatcher.addCallback(this,backCallback)
         selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
         receiveShare(intent)
     }
@@ -397,6 +397,7 @@ class MainActivity:ComponentActivity(){
     private fun showRoomEntry(){
         if(isInPictureInPictureMode||entryDialog?.isShowing==true)return
         if(wide)rotate()
+        ui.dismissSheet()
         ensureRoomEntry()
         (top.parent as? ViewGroup)?.removeView(top)
         top.visibility=View.VISIBLE
@@ -769,6 +770,7 @@ class MainActivity:ComponentActivity(){
             icon.setColorFilter(if(active)MobileUi.accent else MobileUi.muted)
             caption.setTextColor(if(active)MobileUi.accent else MobileUi.muted);tab.isSelected=active
         }
+        if(::backCallback.isInitialized)backCallback.isEnabled=wide||selectedTab!=1
         refreshMini()
         if(full){watchScroll.post{watchScroll.scrollTo(0,0)}}
         if(wide&&!pip&&player!=null)showOverlay()
@@ -1271,5 +1273,5 @@ class MainActivity:ComponentActivity(){
         val resume=playback.suspend(!AudioService.active)
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){entryDialog?.dismiss();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){entryDialog?.dismiss();ui.dismissSheet();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }

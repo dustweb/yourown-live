@@ -18,6 +18,8 @@ import android.widget.*
 
 /** Lightweight native-view design system. No additional UI runtime. */
 class MobileUi(private val context:Context){
+    private var activeSheet:Dialog?=null
+    fun dismissSheet(){val old=activeSheet;activeSheet=null;old?.dismiss()}
     companion object {
         val bg=0xff101318.toInt()
         val surface=0xff191e26.toInt()
@@ -181,6 +183,8 @@ class MobileUi(private val context:Context){
         }
         capped.addView(scroll,android.widget.FrameLayout.LayoutParams(-1,-2))
         container.addView(capped,LinearLayout.LayoutParams(-1,-2))
+        dismissSheet();activeSheet=d
+        d.setOnDismissListener{if(activeSheet===d)activeSheet=null}
         d.setContentView(container);d.show()
         d.window?.apply{
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setLayout(-1,-2);setGravity(Gravity.BOTTOM)

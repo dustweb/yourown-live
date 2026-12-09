@@ -195,8 +195,8 @@ internal class FavoritesController(
         ui.sheet("管理收藏"){body,close->
             val alias=ui.field(EditText(activity).apply{hint="主播备注";setText(old.alias);isSingleLine=true})
             val group=ui.field(EditText(activity).apply{hint="分组名称";setText(old.group);isSingleLine=true})
-            val pin=Switch(activity).apply{text="置顶";isChecked=old.pinned}
-            val remind=Switch(activity).apply{text="开播提醒";isChecked=old.notifyOnLive}
+            val pin=Switch(activity).apply{text="置顶";setTextColor(MobileUi.text);isChecked=old.pinned}
+            val remind=Switch(activity).apply{text="开播提醒";setTextColor(MobileUi.text);isChecked=old.notifyOnLive}
             body.addView(alias);body.addView(ui.gap(9));body.addView(group);body.addView(ui.gap(9));body.addView(pin);body.addView(remind)
             body.addView(ui.gap(12));body.addView(ui.button("保存",primary=true){
                 val updated=old.copy(alias=alias.text.toString().trim().take(48),group=group.text.toString().trim().take(32),pinned=pin.isChecked,notifyOnLive=remind.isChecked)

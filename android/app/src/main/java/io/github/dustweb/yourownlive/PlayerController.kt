@@ -124,9 +124,8 @@ internal class PlayerController(
         val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)
         resetPlayback(keepInstance=reuse);index=i
         autoResumeAllowed=true;firstFrameStarted=SystemClock.elapsedRealtime();firstFrameMs=null
-        val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
         val p=try{
-            player?:PlaybackSources.builder(app,factory,stream,profile=bufferProfile).build().also{
+            player?:PlaybackSources.builder(app,OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers),stream,profile=bufferProfile).build().also{
                 playerProfile=bufferProfile;playerEnhanced=enhanced
             }
         }catch(e:Exception){
