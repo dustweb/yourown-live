@@ -9,10 +9,8 @@ import android.content.ClipboardManager
 import android.graphics.drawable.ColorDrawable
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.VideoSize
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -35,8 +33,6 @@ import android.text.TextWatcher
 import android.view.MotionEvent
 import android.view.GestureDetector
 import android.view.inputmethod.InputMethodManager
-import java.io.ByteArrayOutputStream
-import androidx.media3.common.AudioAttributes
 import android.graphics.Color
 import android.text.TextUtils
 import android.content.res.ColorStateList
@@ -44,17 +40,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.*
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.Future
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -217,6 +206,12 @@ class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         playback=PlayerController(applicationContext,getPreferences(MODE_PRIVATE),workers.playback,playbackEvents())
+        SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
+        LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
+        LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
+        danmakuOptions=loadDanmakuOptions()
+        voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
+        status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
         root=column().apply{setBackgroundColor(MobileUi.bg)}
         header=row().apply{setPadding(dp(16),dp(6),dp(16),dp(6));minimumHeight=dp(56)}
         headerTitle=ui.label("发现直播",23f,MobileUi.text,true)
@@ -229,7 +224,6 @@ class MainActivity:ComponentActivity(){
         watchPage=column().apply{setPadding(dp(14),dp(2),dp(14),dp(12))}
         watchScroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false;isVerticalScrollBarEnabled=false;addView(watchPage,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))}
         pages.addView(watchScroll,FrameLayout.LayoutParams(-1,-1))
-        buildWatchPage()
         lower=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
         pages.addView(lower,FrameLayout.LayoutParams(-1,-1))
         favoritesController=FavoritesController(this,getPreferences(MODE_PRIVATE),lower,ui,workers.storage,{status.text=it},{discoveryController?.favoritesChanged();updateFavoriteAction()},{open(it)},{selectTab(1)},{backupMenu()},{showRecentRooms()},{showHistory()})
@@ -288,11 +282,14 @@ class MainActivity:ComponentActivity(){
                 try{onBackPressedDispatcher.onBackPressed()}finally{isEnabled=true}
             }
         })
-        selectTab(if(intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
+        selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
         receiveShare(intent)
     }
+    private fun ensureWatchPage(){
+        if(::playerFrame.isInitialized)return
+        buildWatchPage();renderRecent()
+    }
     private fun buildWatchPage(){
-        buildRoomEntry()
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
         video=PlayerView(this).apply{useController=false;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
@@ -309,10 +306,6 @@ class MainActivity:ComponentActivity(){
         idleDiscover=ui.button("打开直播间",primary=true,compact=true){val r=current;if(r!=null)open(r)else{if(wide)rotate();showRoomEntry()}}
         idleStage.addView(idleDiscover)
         playerFrame.addView(idleStage,FrameLayout.LayoutParams(-1,-1))
-        SessionCookies.enabled=getPreferences(MODE_PRIVATE).getBoolean("useWebSession",false)
-        LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
-        LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
-        danmakuOptions=loadDanmakuOptions()
         danmakuView=DanmakuView(this).apply{options=danmakuOptions;isClickable=false;isFocusable=false;visibility=View.GONE}
         playerFrame.addView(danmakuView,FrameLayout.LayoutParams(-1,-1))
         voiceStage=column().apply{gravity=Gravity.CENTER;setBackgroundColor(MobileUi.surface);visibility=View.GONE;setPadding(dp(10),dp(5),dp(10),dp(5))}
@@ -333,9 +326,7 @@ class MainActivity:ComponentActivity(){
         playerInfo=ui.column().apply{setPadding(dp(2),dp(14),dp(2),dp(10))}
         playerTitle=ui.label("暂无播放",20f,MobileUi.text,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
         playerMeta=ui.label("选择直播间开始观看",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
-        status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
         playerInfo.addView(playerTitle);playerInfo.addView(ui.gap(5).also{infoSpacing.add(it)});playerInfo.addView(playerMeta);playerInfo.addView(ui.gap(7).also{infoSpacing.add(it)});playerInfo.addView(status)
-        voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
         voiceHint=button("疑似语音直播画面 · 切换语音模式"){toggleVoice()}.apply{visibility=View.GONE}
         playerInfo.addView(voiceHint);playerInfo.addView(ui.gap(11).also{infoSpacing.add(it)})
         controls=row()
@@ -362,6 +353,11 @@ class MainActivity:ComponentActivity(){
         val w=(resources.displayMetrics.widthPixels-dp(28)).coerceAtLeast(dp(200))
         val cap=(resources.displayMetrics.heightPixels*0.52f).toInt().coerceIn(dp(230),dp(420))
         return (w/videoRatio.coerceIn(0.55f,2.4f)).toInt().coerceIn(dp(180),cap)
+    }
+    private fun ensureRoomEntry(){
+        if(::input.isInitialized)return
+        buildRoomEntry()
+        current?.let{platform.setSelection(it.platform.ordinal);input.setText(it.id)}
     }
     private fun buildRoomEntry(){
         top=column().apply{setPadding(dp(18),dp(12),dp(18),dp(22));background=ui.shape(MobileUi.surface,24)}
@@ -401,6 +397,7 @@ class MainActivity:ComponentActivity(){
     private fun showRoomEntry(){
         if(isInPictureInPictureMode||entryDialog?.isShowing==true)return
         if(wide)rotate()
+        ensureRoomEntry()
         (top.parent as? ViewGroup)?.removeView(top)
         top.visibility=View.VISIBLE
         entryFeedback.text=""
@@ -584,7 +581,7 @@ class MainActivity:ComponentActivity(){
         ++inputRequest;shortTask?.cancel(true)
         playback.stop(clearRoom);stopChat()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
-        if(clearRoom){lines.isEnabled=false;videoRatio=16f/9f}
+        if(clearRoom){if(::lines.isInitialized)lines.isEnabled=false;videoRatio=16f/9f}
         refreshMini();status.text="已停止播放"
         if(selectedTab==0&&!wide)showNotice("已停止播放")
     }
@@ -653,8 +650,10 @@ class MainActivity:ComponentActivity(){
             ),listOf(SettingsController.Toggle("滚动弹幕","在视频上显示接收到的聊天消息",{danmakuOptions.scrolling}){on->
                 danmakuOptions=danmakuOptions.copy(scrolling=on)
                 getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",on).apply()
-                danmakuView.options=danmakuOptions
-                danmakuView.visibility=if(chatEnabled&&on&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
+                if(::danmakuView.isInitialized){
+                    danmakuView.options=danmakuOptions
+                    danmakuView.visibility=if(chatEnabled&&on&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
+                }
                 status.text=if(on)"滚动弹幕已开启" else "滚动弹幕已关闭"
             }))
             controller.group("账号与收藏",listOf(
@@ -680,7 +679,7 @@ class MainActivity:ComponentActivity(){
     private fun bufferMenu(){
         val profiles=BufferProfile.entries
         ui.chooseSheet("播放缓冲策略",profiles.map{it.label},bufferProfile.ordinal,profiles.map{"起播 "+(it.startMs/1000f)+" 秒 · 最大缓冲 "+(it.maxMs/1000)+" 秒"}){i->
-                bufferProfile=profiles[i];getPreferences(MODE_PRIVATE).edit().putString("bufferProfile",bufferProfile.name).apply()
+                bufferProfile=profiles[i]
                 status.text="已选择 "+bufferProfile.label+"，下次进入或切换线路时生效";settingsController?.refresh()
             }
     }
@@ -695,6 +694,7 @@ class MainActivity:ComponentActivity(){
         miniBar.visibility=if(selectedTab!=0&&!wide&&!isInPictureInPictureMode&&r!=null&&(resolving||p!=null||AudioService.active))View.VISIBLE else View.GONE
         miniTitle.text=if(r==null)"" else (result?.title?:r.platform.label+" · "+r.id)+"\n"+when{resolving->"正在连接";p?.isPlaying==true->"播放中 · 返回直播";p!=null->"已暂停 · 返回直播";else->"返回直播间"}
         miniAction.text=if(p?.playWhenReady==true)"暂停" else "继续"
+        if(!::playerTitle.isInitialized)return
         playerTitle.text=result?.title?:r?.let{it.platform.label+" · "+it.id}?:"暂无播放"
         playerMeta.text=if(r==null)"选择直播间开始观看" else r.platform.label+"   ·   "+when{resolving->"解析中";p?.isPlaying==true->"播放中";p!=null->"已连接";else->"未播放"}
         playerMeta.setTextColor(if(p?.isPlaying==true)MobileUi.online else MobileUi.muted)
@@ -728,6 +728,7 @@ class MainActivity:ComponentActivity(){
         val pip=isInPictureInPictureMode
         val full=wide||pip
         val live=selectedTab==0||full
+        if(live)ensureWatchPage()
         header.visibility=if(full)View.GONE else View.VISIBLE
         navBar.visibility=if(full)View.GONE else View.VISIBLE
         if(pip)clearNotice()
@@ -736,6 +737,7 @@ class MainActivity:ComponentActivity(){
         discoveryPage.visibility=if(!full&&selectedTab==1)View.VISIBLE else View.GONE
         lower.visibility=if(!full&&selectedTab==2)View.VISIBLE else View.GONE
         settingsPage.visibility=if(!full&&selectedTab==3)View.VISIBLE else View.GONE
+        if(::playerFrame.isInitialized){
         playerInfo.visibility=if(full)View.GONE else View.VISIBLE
         playerTitle.visibility=if(wide)View.GONE else View.VISIBLE
         playerMeta.visibility=if(wide)View.GONE else View.VISIBLE
@@ -752,10 +754,11 @@ class MainActivity:ComponentActivity(){
         video.useController=false
         if(!wide||pip){playerLocked=false;setOverlayVisible(false)}
         if(pip)clearHud()
+        }
         val attrs=window.attributes
         val cutoutMode=if(wide&&!pip)WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
         if(attrs.layoutInDisplayCutoutMode!=cutoutMode){attrs.layoutInDisplayCutoutMode=cutoutMode;window.attributes=attrs}
-        applyOverlayInsets(ViewCompat.getRootWindowInsets(root));ViewCompat.requestApplyInsets(playerFrame)
+        if(::playerFrame.isInitialized){applyOverlayInsets(ViewCompat.getRootWindowInsets(root));ViewCompat.requestApplyInsets(playerFrame)}
         val insets=WindowCompat.getInsetsController(window,root)
         insets.systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if(wide&&!pip)insets.hide(WindowInsetsCompat.Type.systemBars())else insets.show(WindowInsetsCompat.Type.systemBars())
@@ -791,12 +794,14 @@ class MainActivity:ComponentActivity(){
         if(intent?.action==Intent.ACTION_SEND){
             val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             if(text.isNotBlank()){
+                ensureRoomEntry()
                 input.setText(text)
                 resolveInput{open(it)}
             }
         }
     }
     private fun resolveInput(action:(Room)->Unit){
+        ensureRoomEntry()
         val value=input.text.toString()
         val selected=Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)]
         val ticket=++inputRequest
@@ -866,7 +871,7 @@ class MainActivity:ComponentActivity(){
         ++chatGeneration;chat?.close();chat=null
         chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();if(::danmakuView.isInitialized)danmakuView.clearMessages()
     }
-    private fun stopChat(){chatEnabled=false;clearChat();chatBox.visibility=View.GONE;danmakuView.visibility=View.GONE;updateChatAction()}
+    private fun stopChat(){chatEnabled=false;clearChat();if(::chatBox.isInitialized)chatBox.visibility=View.GONE;if(::danmakuView.isInitialized)danmakuView.visibility=View.GONE;updateChatAction()}
     private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.accent else MobileUi.text)}
     private fun loadDanmakuOptions():DanmakuOptions{
         val prefs=getPreferences(MODE_PRIVATE)
@@ -904,13 +909,13 @@ class MainActivity:ComponentActivity(){
             .setSingleChoiceItems(arrayOf("关闭","检测后提示（默认）","检测后自动切换"),voiceDetection){d,i->
                 voiceDetection=i;voiceSuppressed=false
                 getPreferences(MODE_PRIVATE).edit().putInt("voiceDetection",i).apply()
-                voiceProbe.stop();voiceHint.visibility=View.GONE
+                voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
                 player?.let{startVoiceProbe(it)}
                 d.dismiss()
             }.setNegativeButton("取消",null).show()
     }
     private fun startVoiceProbe(p:ExoPlayer){
-        if(selectedTab!=0||voiceDetection==0||voiceOnly||voiceSuppressed||current?.platform!=Platform.XIAOHONGSHU||isInPictureInPictureMode)return
+        if(!::video.isInitialized||selectedTab!=0||voiceDetection==0||voiceOnly||voiceSuppressed||current?.platform!=Platform.XIAOHONGSHU||isInPictureInPictureMode)return
         val surface=video.videoSurfaceView as? android.view.SurfaceView?:return
         voiceProbe.start(surface,{player===p&&p.isPlaying&&!voiceOnly&&!voiceSuppressed&&!isInPictureInPictureMode&&current?.platform==Platform.XIAOHONGSHU}){
             if(player!==p||voiceSuppressed)return@start
@@ -1044,8 +1049,11 @@ class MainActivity:ComponentActivity(){
         AlertDialog.Builder(this).setTitle("弹幕设置").setView(fields).setPositiveButton("保存"){_,_->
             danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048))
             getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).apply()
-            danmakuView.options=danmakuOptions
-            danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
+            if(::danmakuView.isInitialized){
+                danmakuView.options=danmakuOptions
+                danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE
+            }
+            settingsController?.refresh()
         }.setNegativeButton("取消",null).show()
     }
     private fun audioMenu(){
@@ -1110,10 +1118,11 @@ class MainActivity:ComponentActivity(){
             }
         }
     }
-    private fun parse():Room?=try{RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
+    private fun parse():Room?=try{ensureRoomEntry();RoomInput.parse(input.text.toString(),Platform.entries[platform.selectedItemPosition.coerceAtLeast(0)])}catch(e:Exception){status.text=e.message?:"链接识别失败";null}
     private fun open(r:Room,automatic:Boolean=false){
         if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){openOfficial(r.platform,"");return}
         if(!automatic)selectTab(0)
+        ensureWatchPage()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         playback.open(r,automatic)
     }
@@ -1126,14 +1135,17 @@ class MainActivity:ComponentActivity(){
             if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
         }
         override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
+            ensureWatchPage()
             if(changed){voiceOnly=false;voiceSuppressed=false}
             videoRatio=16f/9f
             if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
             if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
             voiceToggle.visibility=if(room.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
             if(chatEnabled)startChat(room)
-            platform.setSelection(room.platform.ordinal);input.setText(room.id)
-            (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
+            if(::input.isInitialized){
+                platform.setSelection(room.platform.ordinal);input.setText(room.id)
+                (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
+            }
         }
         override fun roomResolved(room:Room,resolved:Resolved){
             rememberRoom(room,resolved.title)

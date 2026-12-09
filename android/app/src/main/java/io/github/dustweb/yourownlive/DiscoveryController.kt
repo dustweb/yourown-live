@@ -125,8 +125,8 @@ internal class DiscoveryController(
             h.badge.setTextColor(MobileUi.platformColor(tile.platform))
             bindFavorite(h,tile)
             h.action.setOnClickListener{h.tile?.room?.room?.let(onToggle)}
-            h.view.isClickable=!placeholder;h.view.isFocusable=!placeholder
             h.view.setOnClickListener{h.tile?.takeIf{it.placeholder<0}?.let{t->if(t.room==null)onOfficial(t.platform,t.keyword)else onOpen(t.room.room)}}
+            h.view.isClickable=!placeholder;h.view.isFocusable=!placeholder
             bindCover(h)
         }
         override fun onBindViewHolder(h:Holder,position:Int,payloads:MutableList<Any>){
