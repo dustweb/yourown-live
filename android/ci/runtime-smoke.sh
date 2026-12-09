@@ -36,4 +36,8 @@ python3 android/ci/ui-smoke.py | tee smoke-results/ui.txt
 grep -Fxq 'PASS discoveryDirectRoomAndHistory' smoke-results/ui.txt
 grep -Fxq 'PASS navigationThemeAndLifecycle' smoke-results/ui.txt
 grep -Fxq 'PLATFORM_UI_OK' smoke-results/ui.txt
+python3 android/ci/local-settings-smoke.py | tee smoke-results/local-settings.txt
+grep -Fxq 'PASS localPlaybackSettingsAndTimer' smoke-results/local-settings.txt
+grep -Fxq 'PASS webdavKeystorePersistenceAndClear' smoke-results/local-settings.txt
+grep -Fxq 'LOCAL_SETTINGS_SMOKE_OK' smoke-results/local-settings.txt
 echo "$variant: all independent runtime smoke checks passed"
