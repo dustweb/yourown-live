@@ -11,4 +11,15 @@ class DanmakuMotionTest{
         assertEquals(gapAtEntry,laterGap,0.001f)
         assertTrue(DanmakuMotion.exited(width,0,200f,9100))
     }
+
+    @Test fun speedAndDensityAreBounded(){
+        assertEquals(0.06f,DanmakuMotion.speed(700,60),0.0001f)
+        assertEquals(0.16f,DanmakuMotion.speed(700,160),0.0001f)
+        assertEquals(DanmakuMotion.speed(700,160),DanmakuMotion.speed(700,900),0.0001f)
+        assertTrue(DanmakuMotion.canEnter(700,0,200f,1500,20f,160))
+        assertFalse(DanmakuMotion.canEnter(700,0,200f,1500,20f,60))
+        assertEquals(48,DanmakuMotion.maxItems(100))
+        assertEquals(12,DanmakuMotion.maxItems(25))
+        assertTrue(DanmakuMotion.gap(20f,25)>DanmakuMotion.gap(20f,100))
+    }
 }

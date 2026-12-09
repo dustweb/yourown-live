@@ -1,10 +1,13 @@
 package io.github.dustweb.yourownlive
 
-/** All items use the same pixels/ms for a given viewport, so checking the
- * newest item in a lane also guarantees the preceding items cannot be caught. */
+/** Changing options clears the queue so faster new messages cannot
+ * catch older messages in a lane. */
 internal object DanmakuMotion{
-    fun speed(width:Int)=width.coerceAtLeast(1)/7000f
-    fun x(width:Int,start:Long,now:Long)=width-speed(width)*(now-start).coerceAtLeast(0L)
-    fun canEnter(width:Int,start:Long,textWidth:Float,now:Long,gap:Float)=x(width,start,now)+textWidth<=width-gap
-    fun exited(width:Int,start:Long,textWidth:Float,now:Long)=x(width,start,now)+textWidth<=0f
+    fun speed(width:Int,speedPercent:Int=100)=width.coerceAtLeast(1)/7000f*speedPercent.coerceIn(60,160)/100f
+    fun x(width:Int,start:Long,now:Long,speedPercent:Int=100)=width-speed(width,speedPercent)*(now-start).coerceAtLeast(0L)
+    fun canEnter(width:Int,start:Long,textWidth:Float,now:Long,gap:Float,speedPercent:Int=100)=x(width,start,now,speedPercent)+textWidth<=width-gap
+    fun exited(width:Int,start:Long,textWidth:Float,now:Long,speedPercent:Int=100)=x(width,start,now,speedPercent)+textWidth<=0f
+    fun laneSpacing(density:Int)=1.45f+(100-density.coerceIn(25,100))*0.012f
+    fun gap(textSize:Float,density:Int)=textSize*(1f+(100-density.coerceIn(25,100))*0.018f)
+    fun maxItems(density:Int)=(48*density.coerceIn(25,100)/100).coerceAtLeast(12)
 }

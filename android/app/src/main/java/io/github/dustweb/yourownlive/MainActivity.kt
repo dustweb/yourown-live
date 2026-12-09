@@ -755,7 +755,7 @@ class MainActivity:ComponentActivity(){
             fun entry(title:String,desc:String,summary:(()->String)?=null,action:()->Unit)=SettingsController.Entry(title,desc,summary,action)
             controller.group("外观",listOf(entry("主题","跟随系统、深色、浅色",{ThemeSettings.mode(this).label}){themeMenu()}))
             controller.group("观看体验",listOf(
-                entry("弹幕设置","字号、透明度、显示区域、屏蔽词",{danmakuOptions.fontSp.toString()+"sp"}){danmakuSettings()},
+                entry("弹幕设置","字号、速度、密度、区域、关键词及安全正则",{danmakuOptions.fontSp.toString()+"sp"}){danmakuSettings()},
                 entry("高清解码","H.265 HLS / FLV 实验兼容",{
                     if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
                 }){codecMenu()},
@@ -1032,7 +1032,7 @@ class MainActivity:ComponentActivity(){
     private fun updateChatAction(){if(::chatToggle.isInitialized)ui.updateAction(chatToggle,R.drawable.ic_chat,if(chatEnabled)"弹幕开" else "弹幕",if(chatEnabled)MobileUi.accent else MobileUi.text);if(::overlayChat.isInitialized)overlayChat.setColorFilter(if(chatEnabled)MobileUi.videoAccent else MobileUi.videoText)}
     private fun loadDanmakuOptions():DanmakuOptions{
         val prefs=getPreferences(MODE_PRIVATE)
-        return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty())
+        return DanmakuOptions(prefs.getBoolean("scrolling",true),prefs.getInt("chatFont",18).coerceIn(12,30),prefs.getInt("chatAlpha",90).coerceIn(20,100),prefs.getInt("chatArea",50).coerceIn(25,100),prefs.getString("chatBlocked","").orEmpty(),prefs.getInt("chatSpeed",100).coerceIn(60,160),prefs.getInt("chatDensity",100).coerceIn(25,100))
     }
     private fun settingsMenu(){selectTab(3)}
     private fun codecMenu(){
@@ -1201,11 +1201,15 @@ class MainActivity:ComponentActivity(){
         val size=seek("字号",12,30,danmakuOptions.fontSp)
         val alpha=seek("不透明度",20,100,danmakuOptions.opacity)
         val area=seek("显示区域（%）",25,100,danmakuOptions.area)
-        val block=ui.field(EditText(this).apply{hint="屏蔽关键词，逗号或换行分隔";setText(danmakuOptions.blocked);maxLines=4})
+        val speed=seek("速度（%）",60,160,danmakuOptions.speedPercent)
+        val density=seek("密度（%）",25,100,danmakuOptions.density)
+        val block=ui.field(EditText(this).apply{hint="关键词用逗号或换行分隔；/表达式/ 为安全正则";setText(danmakuOptions.blocked);maxLines=4})
         fields.addView(block)
-        AlertDialog.Builder(this).setTitle("弹幕设置").setView(fields).setPositiveButton("保存"){_,_->
-            danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048))
-            getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).apply()
+        fields.addView(ui.label("正则支持字符类、锚点、分支和单次简单重复；复杂或无效表达式忽略。",11f,MobileUi.muted))
+        val scroller=ScrollView(this).apply{addView(fields)}
+        AlertDialog.Builder(this).setTitle("弹幕设置").setView(scroller).setPositiveButton("保存"){_,_->
+            danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048),speed.progress+60,density.progress+25)
+            getPreferences(MODE_PRIVATE).edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).putInt("chatSpeed",danmakuOptions.speedPercent).putInt("chatDensity",danmakuOptions.density).apply()
             if(::danmakuView.isInitialized){
                 danmakuView.options=danmakuOptions
                 danmakuView.visibility=if(chatEnabled&&danmakuOptions.scrolling&&selectedTab==0&&!isInPictureInPictureMode)View.VISIBLE else View.GONE

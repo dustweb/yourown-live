@@ -9,9 +9,9 @@ import android.view.Choreographer
 import android.view.View
 import kotlin.math.max
 
-data class DanmakuOptions(val scrolling:Boolean=true,val fontSp:Int=18,val opacity:Int=90,val area:Int=50,val blocked:String=""){
-    private val terms=blocked.split('\n',',','，').map{it.trim()}.filter{it.isNotEmpty()}.take(80)
-    fun accepts(text:String)=terms.none{text.contains(it,true)}
+data class DanmakuOptions(val scrolling:Boolean=true,val fontSp:Int=18,val opacity:Int=90,val area:Int=50,val blocked:String="",val speedPercent:Int=100,val density:Int=100){
+    private val filter=DanmakuFilter(blocked)
+    fun accepts(text:String)=filter.accepts(text)
 }
 class DanmakuView(context:Context):View(context){
     var options=DanmakuOptions()
@@ -43,7 +43,7 @@ class DanmakuView(context:Context):View(context){
         fill.color=Color.WHITE;fill.alpha=(options.opacity*255/100).coerceIn(0,255);fill.style=Paint.Style.FILL
         outline.set(fill);outline.color=Color.BLACK;outline.alpha=fill.alpha
         outline.style=Paint.Style.STROKE;outline.strokeJoin=Paint.Join.ROUND;outline.strokeWidth=(fill.textSize*0.10f).coerceAtLeast(1.5f)
-        lanes=max(1,(height*options.area/100f/(fill.textSize*1.45f)).toInt()).coerceAtMost(12)
+        lanes=max(1,(height*options.area/100f/(fill.textSize*DanmakuMotion.laneSpacing(options.density))).toInt()).coerceAtMost(12)
     }
     private fun schedule(){
         if(!scheduled&&isAttachedToWindow&&isShown&&windowVisibility==VISIBLE&&items.isNotEmpty()){
@@ -66,11 +66,11 @@ class DanmakuView(context:Context):View(context){
     fun enqueue(text:String){
         if(!options.scrolling||width<=0||height<=0||!isAttachedToWindow||!isShown||!options.accepts(text))return
         val now=SystemClock.uptimeMillis()
-        if(items.size>=48)return
+        if(items.size>=DanmakuMotion.maxItems(options.density))return
         var lane=-1
         for(i in 0 until lanes){
             val n=(lastLane+i)%lanes;val prev=newest[n]
-            if(prev==null||DanmakuMotion.canEnter(width,prev.start,prev.width,now,fill.textSize)){lane=n;break}
+            if(prev==null||DanmakuMotion.canEnter(width,prev.start,prev.width,now,DanmakuMotion.gap(fill.textSize,options.density),options.speedPercent)){lane=n;break}
         }
         if(lane<0)return
         val value=text.take(100);lastLane=(lane+1)%lanes
@@ -84,10 +84,10 @@ class DanmakuView(context:Context):View(context){
         val iter=items.iterator()
         while(iter.hasNext()){
             val item=iter.next()
-            if(DanmakuMotion.exited(width,item.start,item.width,now)){
+            if(DanmakuMotion.exited(width,item.start,item.width,now,options.speedPercent)){
                 iter.remove();if(newest[item.lane]===item)newest[item.lane]=null;continue
             }
-            val x=DanmakuMotion.x(width,item.start,now);val y=fill.textSize*(1.25f+item.lane*1.45f)
+            val x=DanmakuMotion.x(width,item.start,now,options.speedPercent);val y=fill.textSize*(1.25f+item.lane*DanmakuMotion.laneSpacing(options.density))
             canvas.drawText(item.text,x,y,outline);canvas.drawText(item.text,x,y,fill)
         }
         if(items.isEmpty())stopFrames()
