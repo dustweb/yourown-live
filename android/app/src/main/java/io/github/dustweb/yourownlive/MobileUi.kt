@@ -1,6 +1,10 @@
 package io.github.dustweb.yourownlive
 
 import android.content.Context
+import android.app.Activity
+import android.app.Dialog
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -152,4 +156,69 @@ class MobileUi(private val context:Context){
         addView(label("›",24f,muted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(24),ViewGroup.LayoutParams.MATCH_PARENT))
         isClickable=true;isFocusable=true;setOnClickListener{action()}
     }
+    /** Shared bottom panel, bounded to the window and scrollable for long lists. */
+    fun sheet(title:String,content:(LinearLayout,()->Unit)->Unit):Dialog{
+        val d=Dialog(context)
+        val close={d.dismiss()}
+        val container=column().apply{background=shape(surface,24);setPadding(dp(18),dp(10),dp(18),dp(18))}
+        val handle=View(context).apply{background=shape(muted,4)}
+        container.addView(handle,LinearLayout.LayoutParams(dp(34),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(11)})
+        val heading=row()
+        heading.addView(label(title,20f,text,true),LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(iconButton(R.drawable.ic_close,"关闭",muted,Color.TRANSPARENT,close),LinearLayout.LayoutParams(dp(44),dp(44)))
+        container.addView(heading);container.addView(gap(10))
+        val body=column()
+        content(body,close)
+        val scroll=ScrollView(context).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(body,android.widget.FrameLayout.LayoutParams(-1,-2))}
+        val maxHeight=(context.resources.displayMetrics.heightPixels*0.68f).toInt().coerceAtLeast(dp(120))
+        val capped=object:android.widget.FrameLayout(context){
+            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+                val mode=View.MeasureSpec.getMode(heightMeasureSpec)
+                val available=View.MeasureSpec.getSize(heightMeasureSpec)
+                val cap=if(mode==View.MeasureSpec.UNSPECIFIED)maxHeight else minOf(maxHeight,available)
+                super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST))
+            }
+        }
+        capped.addView(scroll,android.widget.FrameLayout.LayoutParams(-1,-2))
+        container.addView(capped,LinearLayout.LayoutParams(-1,-2))
+        d.setContentView(container);d.show()
+        d.window?.apply{
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setLayout(-1,-2);setGravity(Gravity.BOTTOM)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(0.56f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        return d
+    }
+    fun chooseSheet(title:String,options:List<String>,selected:Int=-1,details:List<String> = emptyList(),onSelect:(Int)->Unit):Dialog=
+        sheet(title){body,close->
+            options.forEachIndexed{i,name->
+                val chosen=i==selected
+                val item=row().apply{background=ripple(if(chosen)raised else surface,12);setPadding(dp(12),dp(12),dp(10),dp(12));minimumHeight=dp(52)}
+                val textColumn=column()
+                textColumn.addView(label(name,14f,if(chosen)accent else text,true))
+                details.getOrNull(i)?.takeIf{it.isNotBlank()}?.let{textColumn.addView(gap(5));textColumn.addView(label(it,11f,muted))}
+                item.addView(textColumn,LinearLayout.LayoutParams(0,-2,1f))
+                if(chosen)item.addView(icon(R.drawable.ic_check,accent),LinearLayout.LayoutParams(dp(22),dp(22)))
+                item.isClickable=true;item.isFocusable=true;item.isSelected=chosen
+                item.setOnClickListener{close();onSelect(i)}
+                body.addView(item);body.addView(gap(4))
+            }
+        }
+    data class SheetAction(val name:String,val icon:Int,val action:()->Unit)
+    fun actionSheet(title:String,actions:List<SheetAction>):Dialog=sheet(title){body,close->
+        actions.chunked(4).forEach{group->
+            val line=row()
+            group.forEach{item->
+                val tile=column().apply{gravity=Gravity.CENTER;minimumHeight=dp(86);background=ripple(raised,14);setPadding(dp(3),dp(10),dp(3),dp(10))}
+                tile.addView(icon(item.icon,accent),LinearLayout.LayoutParams(dp(25),dp(25)))
+                tile.addView(gap(7))
+                tile.addView(label(item.name,11f,text,true).apply{gravity=Gravity.CENTER;maxLines=2})
+                tile.setOnClickListener{close();item.action()};tile.isFocusable=true
+                addWeight(line,tile,margin=6)
+            }
+            repeat(4-group.size){addWeight(line,View(context),margin=6)}
+            body.addView(line);body.addView(gap(7))
+        }
+    }
+
 }
