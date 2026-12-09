@@ -1,6 +1,7 @@
 """Pure regression tests for the narrow emulator-launcher ANR recovery policy."""
 import importlib.util
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -43,6 +44,39 @@ class LauncherAnrPolicyTest(unittest.TestCase):
             ui.launcher_anr_close(dialog("Pixel Launcher isn't responding", enabled="false"))
         with self.assertRaises(AssertionError):
             ui.launcher_anr_close(dialog("Pixel Launcher isn't responding", clickable="false"))
+
+
+class VerifiedSearchInputTest(unittest.TestCase):
+    URL = "https://live.bilibili.com/h5/987654321"
+
+    def test_correct_input_needs_no_retry(self):
+        with patch.object(ui, "focus_search_editor"), patch.object(ui, "adb") as adb, \
+             patch.object(ui, "search_input_matches", return_value=True):
+            ui.enter_verified_search(self.URL)
+            adb.assert_called_once_with("shell", "input", "text", self.URL)
+
+    def test_transposed_letters_retry_input_not_search(self):
+        editor = ET.Element("node", {"text": "hptts://live.bilibili.com/h5/987654321"})
+        with patch.object(ui, "focus_search_editor") as focus, patch.object(ui, "adb") as adb, \
+             patch.object(ui, "search_editor", return_value=editor), \
+             patch.object(ui, "search_input_matches", side_effect=[False, True]), \
+             patch.object(ui.time, "sleep"), patch.object(ui, "log"):
+            ui.enter_verified_search(self.URL)
+            self.assertEqual(focus.call_count, 2)
+            adb.assert_any_call("shell", "input", "keycombination", "113", "29")
+            adb.assert_any_call("shell", "input", "keyevent", "KEYCODE_DEL")
+            chars = [c.args[-1] for c in adb.call_args_list
+                     if c.args[:3] == ("shell", "input", "text")][1:]
+            self.assertEqual("".join(chars), self.URL)
+            self.assertEqual(adb.call_count, 3 + len(self.URL))
+
+    def test_second_bad_input_fails_closed(self):
+        with patch.object(ui, "focus_search_editor"), patch.object(ui, "adb"), \
+             patch.object(ui, "search_editor", return_value=ET.Element("node")), \
+             patch.object(ui, "search_input_matches", side_effect=[False, False]), \
+             patch.object(ui.time, "sleep"), patch.object(ui, "log"):
+            with self.assertRaisesRegex(AssertionError, "bounded retry"):
+                ui.enter_verified_search(self.URL)
 
 
 if __name__ == "__main__":

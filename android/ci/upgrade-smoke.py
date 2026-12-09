@@ -79,8 +79,7 @@ def seed_old(previous):
     ui.tab("发现")
     ui.require_text("发现直播")
     if previous in ("1.0.3", "1.2.0"):
-        ui.tap("直播搜索关键词", "content-desc")
-        ui.adb("shell", "input", "text", HISTORY)
+        ui.enter_verified_search(HISTORY)
         ui.tap("搜索直播", "content-desc")
         ui.tap("清除搜索", "content-desc")
         ui.require_text(HISTORY)
