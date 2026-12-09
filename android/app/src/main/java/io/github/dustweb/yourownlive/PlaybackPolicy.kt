@@ -5,6 +5,14 @@ enum class BufferProfile(val label:String,val minMs:Int,val maxMs:Int,val startM
     BALANCED("均衡",5000,20000,1000,2500),
     STABLE("稳定",10000,30000,2000,4000)
 }
+enum class VideoAspectMode(val label:String){
+    FIT("适应画面"),FILL("铺满裁剪"),STRETCH("拉伸铺满");
+    fun next()=entries[(ordinal+1)%entries.size]
+    fun effective(pip:Boolean)=if(pip)FIT else this
+    companion object{
+        fun fromName(value:String?)=entries.firstOrNull{it.name==value}?:FIT
+    }
+}
 enum class ResumeAction{NONE,REUSE_LINE,RESOLVE_ROOM}
 data class ResumeSnapshot(val shouldResume:Boolean,val stoppedAtMs:Long){
     fun action(nowMs:Long,hasLine:Boolean):ResumeAction{

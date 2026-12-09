@@ -54,16 +54,19 @@ class AudioService:Service(){
             setCallback(object:MediaSession.Callback(){
                 override fun onPlay(){player?.play()}
                 override fun onPause(){player?.pause()}
-                override fun onStop(){stopSelf()}
+                override fun onStop(){SleepTimer.cancel();stopSelf()}
             },handler)
             isActive=true
         }
+        SleepTimer.listen(this){expired->if(expired){stopSelf()}else if(active)notifyState()}
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         when(intent?.action){
-            STOP->{stopSelf();return START_NOT_STICKY}
+            STOP->{SleepTimer.cancel();stopSelf();return START_NOT_STICKY}
             TOGGLE->{player?.let{if(it.isPlaying)it.pause() else it.play()};return START_NOT_STICKY}
             START->{
+                SleepTimer.pulse()
+                if(intent.getLongExtra("sleepExpirationSerial",SleepTimer.expirationSerial)!=SleepTimer.expirationSerial){stopSelf();return START_NOT_STICKY}
                 val parsed=runCatching{RoomInput.parse(intent.getStringExtra("id").orEmpty(),Platform.valueOf(intent.getStringExtra("platform").orEmpty()))}.getOrNull()
                 if(parsed==null){stopSelf();return START_NOT_STICKY}
                 room=parsed;refreshed=false;attempted.clear();switching=false;description="正在连接 "+parsed.platform.label
@@ -147,7 +150,7 @@ class AudioService:Service(){
         val playing=player?.isPlaying==true
         val open=PendingIntent.getActivity(this,53,Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("YourOwn Live · 后台听直播").setContentText(description).setContentIntent(open)
+            .setContentTitle("YourOwn Live · 后台听直播").setContentText(description+(if(SleepTimer.minutes()>0)" · "+SleepTimer.label() else "")).setContentIntent(open)
             .setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(if(playing)android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,if(playing)"暂停" else "继续",action(TOGGLE,54)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"停止",action(STOP,55)).build())
@@ -160,9 +163,9 @@ class AudioService:Service(){
         getSystemService(NotificationManager::class.java).notify(55,notification())
     }
     private fun release(){val old=player;player=null;old?.release()}
-    override fun onTaskRemoved(rootIntent:Intent?){stopSelf();super.onTaskRemoved(rootIntent)}
+    override fun onTaskRemoved(rootIntent:Intent?){SleepTimer.cancel();stopSelf();super.onTaskRemoved(rootIntent)}
     override fun onDestroy(){
-        active=false;++generation;task?.cancel(true);worker.shutdownNow();handler.removeCallbacksAndMessages(null)
+        SleepTimer.remove(this);active=false;++generation;task?.cancel(true);worker.shutdownNow();handler.removeCallbacksAndMessages(null)
         release();session.isActive=false;session.release();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()
     }
 }

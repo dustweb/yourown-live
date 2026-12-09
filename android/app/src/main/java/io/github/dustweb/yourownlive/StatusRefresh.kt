@@ -14,6 +14,11 @@ object StatusSchedule{
         return waiting.indexOfFirst{room->active.count{it.platform==room.platform}<PER_PLATFORM}
     }
 }
+internal object FavoriteStatusPolicy{
+    fun isLive(state:LiveResolver.RoomStatus?)=state?.live==true&&state.replay==false
+    fun rank(pinned:Boolean,state:LiveResolver.RoomStatus?):Int=(if(isLive(state))0 else 2)+(if(pinned)0 else 1)
+    fun shouldRefresh(nonempty:Boolean,running:Boolean,last:Long?,now:Long)=nonempty&&!running&&(last==null||now-last>=60_000L)
+}
 class StatusRefresh{
     private val worker=Executors.newFixedThreadPool(StatusSchedule.GLOBAL)
     private val main=Handler(Looper.getMainLooper())

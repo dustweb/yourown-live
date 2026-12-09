@@ -24,3 +24,5 @@
 -keep enum io.github.dustweb.yourownlive.ThemeMode { *; }
 -keep enum io.github.dustweb.yourownlive.Platform { *; }
 -keep enum io.github.dustweb.yourownlive.BufferProfile { *; }
+
+-keep enum io.github.dustweb.yourownlive.VideoAspectMode { *; }

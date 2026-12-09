@@ -44,6 +44,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import java.util.concurrent.Future
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -58,6 +59,11 @@ class MainActivity:ComponentActivity(){
     private lateinit var playerFrame:FrameLayout
     private lateinit var danmakuView:DanmakuView
     private var danmakuOptions=DanmakuOptions()
+    private var aspectMode=VideoAspectMode.FIT
+    private lateinit var aspectAction:Button
+    private lateinit var timerAction:Button
+    private lateinit var overlayAspect:ImageButton
+    private lateinit var overlayTimer:Button
     private var discoveryController:DiscoveryController?=null
     private val ui=MobileUi(this)
     private var selectedTab=1
@@ -220,6 +226,7 @@ class MainActivity:ComponentActivity(){
         LiveResolver.preferHevcHls=getPreferences(MODE_PRIVATE).getBoolean("hevcHls",false)
         LiveResolver.preferHevcFlv=getPreferences(MODE_PRIVATE).getBoolean("hevcFlv",false)
         danmakuOptions=loadDanmakuOptions()
+        aspectMode=VideoAspectMode.fromName(getPreferences(MODE_PRIVATE).getString("videoAspectMode","FIT"))
         voiceDetection=getPreferences(MODE_PRIVATE).getInt("voiceDetection",1).coerceIn(0,2)
         status=ui.label("输入直播间链接开始播放",12f,MobileUi.muted).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.END}
         root=column().apply{setBackgroundColor(MobileUi.bg)}
@@ -294,9 +301,13 @@ class MainActivity:ComponentActivity(){
         }
         onBackPressedDispatcher.addCallback(this,backCallback)
         selectTab(if(wide||intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION)0 else start)
+        SleepTimer.listen(this){expired->
+            if(expired){stopPlayback(false);status.text="定时关闭已到期"}
+            updateTimerUi()
+        }
         val shared=intent?.action==Intent.ACTION_SEND||intent?.action==LiveReminders.ACTION
         receiveShare(intent)
-        if(!shared)savedInstanceState?.getString("restoreRoom")?.let{id->
+        if(!shared&&savedInstanceState?.getLong("sleepExpirationSerial",0L)==SleepTimer.expirationSerial)savedInstanceState?.getString("restoreRoom")?.let{id->
             runCatching{RoomInput.parse(id,Platform.valueOf(savedInstanceState.getString("restorePlatform").orEmpty()))}.onSuccess{room->
                 if(savedInstanceState.getBoolean("restoreChat",false))chatResumeRoom=ChatResumePolicy.capture(room,true,true)
                 open(room,true)
@@ -305,6 +316,7 @@ class MainActivity:ComponentActivity(){
     }
     override fun onSaveInstanceState(out:Bundle){
         out.putInt("tab",selectedTab);out.putBoolean("fullscreen",explicitFullscreen)
+        out.putLong("sleepExpirationSerial",SleepTimer.expirationSerial)
         if(::playback.isInitialized&&playback.shouldRestore())current?.takeIf{it.platform!=Platform.DIRECT}?.let{
             out.putString("restorePlatform",it.platform.name);out.putString("restoreRoom",it.id)
             out.putBoolean("restoreChat",ChatResumePolicy.capture(it,chatEnabled||chatResumeRoom==it,true)!=null)
@@ -319,6 +331,7 @@ class MainActivity:ComponentActivity(){
     private fun buildWatchPage(){
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
         video=PlayerView(this).apply{useController=false;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);setShutterBackgroundColor(Color.BLACK)}
+        applyAspectMode()
         playerFrame.addView(video,FrameLayout.LayoutParams(-1,-1))
         idleStage=column().apply{gravity=Gravity.CENTER;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,MobileUi.idleColors);setPadding(dp(16),dp(12),dp(16),dp(12))}
         val symbol=ui.icon(R.drawable.ic_nav_live,MobileUi.accent)
@@ -365,6 +378,11 @@ class MainActivity:ComponentActivity(){
         ui.addWeight(controls,favoriteAction,margin=0)
         ui.addWeight(controls,ui.textAction(R.drawable.ic_more,"更多"){playerMore()},margin=0)
         playerInfo.addView(controls)
+        val localControls=row()
+        aspectAction=ui.button("画面："+aspectMode.label,compact=true){cycleAspectMode()}
+        timerAction=ui.button(SleepTimer.label(),compact=true){sleepTimerMenu()}
+        ui.addWeight(localControls,aspectAction);ui.addWeight(localControls,timerAction)
+        playerInfo.addView(localControls)
         extraControls=row().apply{visibility=View.GONE}
         voiceToggle=button("语音模式"){toggleVoice()}.apply{visibility=View.GONE}
         playerInfo.addView(extraControls)
@@ -502,6 +520,10 @@ class MainActivity:ComponentActivity(){
         overlayBottom.addView(overlayChat,LinearLayout.LayoutParams(dp(44),dp(44)))
         overlayQuality=ui.iconButton(R.drawable.ic_quality,"画质和线路",MobileUi.videoText,MobileUi.videoControl){choose()}
         overlayBottom.addView(overlayQuality,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
+        overlayAspect=ui.iconButton(R.drawable.ic_expand,"画面比例",MobileUi.videoText,MobileUi.videoControl){cycleAspectMode();showOverlay()}
+        overlayBottom.addView(overlayAspect,LinearLayout.LayoutParams(dp(44),dp(44)))
+        overlayTimer=ui.button(SleepTimer.label(),compact=true){sleepTimerMenu()}
+        overlayBottom.addView(overlayTimer,LinearLayout.LayoutParams(-2,dp(44)))
         overlayFull=ui.iconButton(R.drawable.ic_expand,"全屏",MobileUi.videoText,MobileUi.videoControl){rotate()}
         overlayBottom.addView(overlayFull,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(5)})
         playerFrame.addView(overlayBottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -516,7 +538,11 @@ class MainActivity:ComponentActivity(){
         val quality=format?.let{if(it.width>0&&it.height>0)minOf(it.width,it.height).toString()+"P" else ""}.orEmpty()
         val protocol=result?.streams?.getOrNull(index)?.let{if(it.hls)"HLS" else if(it.enhancedFlv)"HEVC-FLV" else if(current?.platform==Platform.DIRECT)"媒体" else "FLV"}.orEmpty()
         val clock=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date())
-        overlayDetails.text=listOf(clock,quality,protocol).filter{it.isNotBlank()}.joinToString(" · ")
+        overlayDetails.text=listOf(clock,quality,protocol,SleepTimer.minutes().takeIf{it>0}?.let{"定时 "+it+"m"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · ")
+        overlayAspect.visibility=if(wide)View.VISIBLE else View.GONE
+        overlayAspect.contentDescription="画面比例："+aspectMode.label
+        overlayTimer.visibility=if(wide)View.VISIBLE else View.GONE
+        overlayTimer.text=SleepTimer.label()
         overlayLock.setImageResource(if(playerLocked)R.drawable.ic_lock else R.drawable.ic_unlock)
         overlayLock.contentDescription=if(playerLocked)"解除全屏锁定" else "锁定全屏"
         overlayLock.setColorFilter(if(playerLocked)MobileUi.videoAccent else MobileUi.videoText)
@@ -618,6 +644,36 @@ class MainActivity:ComponentActivity(){
         else playerVolume=rememberedVolume.coerceIn(0.1f,1f)
         player?.volume=playerVolume;updateOverlay()
     }
+    private fun applyAspectMode(){
+        if(!::video.isInitialized)return
+        video.resizeMode=when(aspectMode.effective(isInPictureInPictureMode)){
+            VideoAspectMode.FIT->AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoAspectMode.FILL->AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoAspectMode.STRETCH->AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+    }
+    private fun cycleAspectMode(){
+        aspectMode=aspectMode.next()
+        getPreferences(MODE_PRIVATE).edit().putString("videoAspectMode",aspectMode.name).apply()
+        applyAspectMode()
+        if(::aspectAction.isInitialized)aspectAction.text="画面："+aspectMode.label
+        updateOverlay();settingsController?.refresh()
+        showNotice("画面："+aspectMode.label)
+    }
+    private fun sleepTimerMenu(){
+        val values=listOf(0,15,30,60,90)
+        val labels=values.map{if(it==0)"关闭" else "$it 分钟"}
+        ui.chooseSheet("定时关闭",labels,if(SleepTimer.minutes()==0)0 else -1){i->
+            SleepTimer.arm(values[i])
+            showNotice(if(values[i]==0)"已取消定时关闭" else "将在 "+values[i]+" 分钟后停止播放与后台音频")
+        }
+    }
+    private fun updateTimerUi(){
+        if(::timerAction.isInitialized)timerAction.text=SleepTimer.label()
+        if(::overlayTimer.isInitialized)overlayTimer.text=SleepTimer.label()
+        updateOverlay()
+        settingsController?.refresh()
+    }
     private fun playerMore(){
         fun a(name:String,icon:Int,action:()->Unit)=MobileUi.SheetAction(name,icon,action)
         ui.actionSheet("更多播放操作",listOf(
@@ -631,11 +687,14 @@ class MainActivity:ComponentActivity(){
             a("双屏",R.drawable.ic_nav_live){openDual()},
             a("语音模式",R.drawable.ic_volume){toggleVoice()},
             a("弹幕设置",R.drawable.ic_chat){danmakuSettings()},
+            a("定时关闭",R.drawable.ic_more){sleepTimerMenu()},
+            a("画面比例："+aspectMode.label,R.drawable.ic_expand){cycleAspectMode()},
             a("播放诊断",R.drawable.ic_quality){diagnostics()},
             a("停止播放",R.drawable.ic_close){stopPlayback(false)}
         ))
     }
     private fun stopPlayback(clearRoom:Boolean){
+        SleepTimer.cancel()
         ++inputRequest;shortTask?.cancel(true)
         playback.stop(clearRoom);stopChat()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
@@ -701,6 +760,8 @@ class MainActivity:ComponentActivity(){
                     if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
                 }){codecMenu()},
                 entry("播放缓冲","低延迟、均衡、稳定",{bufferProfile.label}){bufferMenu()},
+                entry("定时关闭","到期停止播放器与后台音频",{SleepTimer.label()}){sleepTimerMenu()},
+                entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){cycleAspectMode()},
                 entry("后台听直播","锁屏及通知栏音频控制",{if(AudioService.active)"运行中" else "关闭"}){audioMenu()},
                 entry("双屏观看","同时播放两个直播间"){openDual()},
                 entry("语音模式","关闭视频解码，保留声音",{if(voiceOnly)"已开启" else "关闭"}){toggleVoice()},
@@ -821,6 +882,7 @@ class MainActivity:ComponentActivity(){
         watchPage.setPadding(if(full)0 else dp(14),if(full)0 else dp(2),if(full)0 else dp(14),if(full)0 else dp(12))
         playerFrame.layoutParams=if(full)LinearLayout.LayoutParams(-1,0,1f)else LinearLayout.LayoutParams(-1,portraitVideoHeight())
         video.useController=false
+        applyAspectMode()
         if(!wide||pip){playerLocked=false;setOverlayVisible(false)}
         if(pip)clearHud()
         }
@@ -1153,10 +1215,10 @@ class MainActivity:ComponentActivity(){
     }
     private fun audioMenu(){
         AlertDialog.Builder(this).setTitle("后台听直播").setItems(arrayOf("开始当前直播间后台音频","停止后台音频")){_,i->
-            if(i==1){stopService(Intent(this,AudioService::class.java));status.text="已请求停止后台音频";return@setItems}
+            if(i==1){SleepTimer.cancel();stopService(Intent(this,AudioService::class.java));status.text="已请求停止后台音频";return@setItems}
             val room=current
             if(room==null){status.text="请先打开直播间";return@setItems}
-            val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id)
+            val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id).putExtra("sleepExpirationSerial",SleepTimer.expirationSerial)
             runCatching{
                 startForegroundService(intent)
                 playback.stop(false);stopChat();updateChatAction()
@@ -1357,7 +1419,9 @@ class MainActivity:ComponentActivity(){
     }
     override fun onStart(){
         super.onStart();activityStarted=true
+        SleepTimer.pulse()
         if(selectedTab==1)discoveryController?.show()
+        if(selectedTab==2)favoritesController.show()
         if(selectedTab==3)showSettings()
         playback.resume(!AudioService.active&&!isInPictureInPictureMode)
         restoreChatIfReady()
@@ -1371,5 +1435,5 @@ class MainActivity:ComponentActivity(){
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){entryDialog?.dismiss();ui.dismissSheet();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }

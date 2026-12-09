@@ -46,7 +46,8 @@ internal class FavoritesController(
     private var refreshing=false
     private var refreshTicket=0
     private var groupFilter=""
-    private var liveOnly=false
+    private var liveOnly=preferences.getBoolean("favoritesLiveOnly",false)
+    private var lastCompletedAt:Long?=null
     var lastRefreshMs:Long?=null
         private set
     private lateinit var count:TextView
@@ -99,6 +100,7 @@ internal class FavoritesController(
         if(closed)return
         if(!built){build();built=true}
         render()
+        if(FavoriteStatusPolicy.shouldRefresh(items.isNotEmpty(),refreshing,lastCompletedAt,SystemClock.elapsedRealtime()))refresh(silent=true)
     }
     private fun dp(n:Int)=ui.dp(n)
     private fun build(){
@@ -119,8 +121,8 @@ internal class FavoritesController(
         page.addView(filter);page.addView(ui.gap(10))
         val tools=ui.row()
         groupButton=ui.button("全部分组",compact=true){chooseGroup()};ui.addWeight(tools,groupButton)
-        val live=ui.button("全部状态",compact=true){}
-        live.setOnClickListener{liveOnly=!liveOnly;live.text=if(liveOnly)"仅直播" else "全部状态";ui.styleButton(live,liveOnly);render()}
+        val live=ui.button(if(liveOnly)"仅直播" else "全部状态",primary=liveOnly,compact=true){}
+        live.setOnClickListener{liveOnly=!liveOnly;preferences.edit().putBoolean("favoritesLiveOnly",liveOnly).apply();live.text=if(liveOnly)"仅直播" else "全部状态";ui.styleButton(live,liveOnly);render()}
         ui.addWeight(tools,live);ui.addWeight(tools,ui.button("管理",compact=true){
             ui.chooseSheet("收藏管理",listOf("导入 / 导出收藏","最近观看","观看统计")){i->when(i){0->onBackup();1->onRecent();2->onHistory()}}
         })
@@ -172,16 +174,16 @@ internal class FavoritesController(
         val keyword=filter.text.toString().trim()
         val rows=items.filter{f->
             val r=f.room;val state=states[r]
-            (!liveOnly||state?.live==true)&&(groupFilter.isEmpty()||f.group==groupFilter)&&
+            (!liveOnly||FavoriteStatusPolicy.isLive(state))&&(groupFilter.isEmpty()||f.group==groupFilter)&&
                 (keyword.isBlank()||r.platform.label.contains(keyword,true)||r.id.contains(keyword,true)||f.alias.contains(keyword,true)||f.group.contains(keyword,true)||state?.title.orEmpty().contains(keyword,true))
-        }.sortedWith(compareBy<Favorite>{if(it.pinned)0 else 1}.thenBy{when(states[it.room]?.live){true->0;false->2;null->1}}).map{f->
+        }.sortedBy{FavoriteStatusPolicy.rank(it.pinned,states[it.room])}.map{f->
             val r=f.room;val state=states[r]
             val suffix=if(state?.replay==true)"回放" else when(state?.live){true->"● 直播中";false->"未开播";null->"状态待刷新"}
             val title=f.alias.ifBlank{state?.title.orEmpty().ifBlank{r.id}}
             val group=f.group.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty()
             Row(r,(if(f.pinned)"★ " else "")+title,r.platform.label+" · "+r.id.take(24)+group,suffix+(if(f.notifyOnLive)" · 已设提醒" else ""),if(state?.live==true)MobileUi.online else MobileUi.muted)
         }
-        count.text=items.size.toString()+" 个收藏 · "+items.count{states[it.room]?.live==true}+" 个已确认开播"
+        count.text=items.count{FavoriteStatusPolicy.isLive(states[it.room])}.toString()+" 个开播 / 共 "+items.size+" 个"
         groupButton.text=groupFilter.ifBlank{"全部分组"}.take(12)
         adapter.submitList(rows.ifEmpty{listOf(Row(null,if(items.isEmpty())"还没有收藏主播" else "没有符合条件的收藏",if(items.isEmpty())"点击前往发现，收藏你喜欢的直播间" else "试试其他关键词或筛选条件"))})
     }
@@ -207,7 +209,7 @@ internal class FavoritesController(
             })
         }
     }
-    private fun refresh(){
+    private fun refresh(silent:Boolean=false){
         if(refreshing||items.isEmpty()||closed)return
         refreshing=true;refresh.isEnabled=false
         val ticket=++refreshTicket;val snapshot=items.map{it.room};val started=SystemClock.elapsedRealtime()
@@ -225,8 +227,9 @@ internal class FavoritesController(
             if(finished){
                 refreshing=false;refresh.isEnabled=true
                 val unknown=snapshot.count{states[it]?.live==null}
-                lastRefreshMs=SystemClock.elapsedRealtime()-started
-                onMessage("已刷新 $total 个房间 · "+String.format(java.util.Locale.ROOT,"%.1f",(lastRefreshMs?:0L)/1000.0)+"秒"+if(unknown>0)" · $unknown 个状态未知" else "")
+                lastCompletedAt=SystemClock.elapsedRealtime()
+                lastRefreshMs=(lastCompletedAt?:started)-started
+                if(!silent)onMessage("已刷新 $total 个房间 · "+String.format(java.util.Locale.ROOT,"%.1f",(lastRefreshMs?:0L)/1000.0)+"秒"+if(unknown>0)" · $unknown 个状态未知" else "")
             }
         }
     }
