@@ -64,6 +64,8 @@ def summary(title,predicate):
     end=time.monotonic()+45
     while time.monotonic()<end:
         values=[n.get("text","") for n in row(title).iter("node")]
+        if title in values:
+            values.remove(title)  # The row title is not evidence of its setting value.
         if any(predicate(v) for v in values):
             return
         time.sleep(.3)
