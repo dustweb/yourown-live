@@ -128,7 +128,7 @@ class MainActivity:ComponentActivity(){
     private lateinit var idleCaption:TextView
     private lateinit var idleProgress:ProgressBar
     private lateinit var idleDiscover:Button
-    private var resolving=false
+    private val resolving get()=playback.resolving
     private val navItems=ArrayList<Triple<LinearLayout,ImageView,TextView>>()
     private val watchSpacing=ArrayList<View>()
     private val infoSpacing=ArrayList<View>()
@@ -159,24 +159,14 @@ class MainActivity:ComponentActivity(){
     private var shortTask:Future<*>?=null
     private lateinit var controls:LinearLayout
     private lateinit var extraControls:LinearLayout
-    private var task:Future<*>?=null
-    private var generation=0
-    private var player:ExoPlayer?=null
-    private var playerListener:Player.Listener?=null
-    private var playerProfile:BufferProfile?=null
-    private var playerEnhanced:Boolean?=null
-    private var bufferProfile=BufferProfile.BALANCED
-    private var playbackEpoch=0
-    private var suspended:ResumeSnapshot?=null
-    private var autoResumeAllowed=false
-    private var firstFrameStarted=0L
-    private var firstFrameMs:Long?=null
-    private var resolveStarted=0L
-    private var resolveMs:Long?=null
-    private var endToEndMs:Long?=null
-    private var result:Resolved?=null
-    private var current:Room?=null
-    private var index=0
+    private lateinit var playback:PlayerController
+    private val player get()=playback.player
+    private val result get()=playback.result
+    private val current get()=playback.current
+    private val index get()=playback.index
+    private var bufferProfile:BufferProfile
+        get()=playback.bufferProfile
+        set(value){playback.bufferProfile=value}
     private var wide=false
     private lateinit var root:LinearLayout
     private lateinit var top:LinearLayout
@@ -186,32 +176,16 @@ class MainActivity:ComponentActivity(){
     private lateinit var status:TextView
     private lateinit var video:PlayerView
     private lateinit var lines:Button
-    private var lineAttempts=0
-    private var deferredTask:Future<*>?=null
-    private val attemptedDeferred=HashSet<DeferredLine>()
-    private var deferredGeneration=0
-    private var refreshAttempts=0
-    private var stallTimeout:Runnable?=null
-    private var retryTimeout:Runnable?=null
     private var playerVolume=1f
     private var voiceOnly=false
     private val voiceProbe=VoiceProbe()
     private var voiceDetection=1
     private var voiceSuppressed=false
     private lateinit var voiceHint:Button
-    private var lastPlaybackError=""
     private lateinit var voiceStage:LinearLayout
     private lateinit var voiceTitle:TextView
     private lateinit var voicePause:Button
     private lateinit var voiceToggle:Button
-    private var watchingSince=0L
-    private val history=WatchHistory()
-    private val watchTick=object:Runnable{
-        override fun run(){
-            recordWatch()
-            if(player?.isPlaying==true){watchingSince=SystemClock.elapsedRealtime();chatHandler.postDelayed(this,30_000)}
-        }
-    }
     private val exportDocument=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
         if(uri!=null&&::favoritesController.isInitialized)favoritesController.exportTo(uri)
     }
@@ -242,6 +216,7 @@ class MainActivity:ComponentActivity(){
     private fun add(r:LinearLayout,b:Button)=ui.addWeight(r,b)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        playback=PlayerController(applicationContext,getPreferences(MODE_PRIVATE),workers.playback,playbackEvents())
         root=column().apply{setBackgroundColor(MobileUi.bg)}
         header=row().apply{setPadding(dp(16),dp(6),dp(16),dp(6));minimumHeight=dp(56)}
         headerTitle=ui.label("发现直播",23f,MobileUi.text,true)
@@ -293,9 +268,7 @@ class MainActivity:ComponentActivity(){
         setContentView(shell)
         wide=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
         recentRooms=RecentRooms.decode(getPreferences(MODE_PRIVATE).getString("recentRooms","[]").orEmpty())
-        bufferProfile=runCatching{BufferProfile.valueOf(getPreferences(MODE_PRIVATE).getString("bufferProfile","BALANCED").orEmpty())}.getOrDefault(BufferProfile.BALANCED)
         favoritesController.load();renderRecent();LiveReminders.sync(this)
-        history.restore(getPreferences(MODE_PRIVATE).getString("watchHistory","{}").orEmpty())
         status.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
@@ -608,10 +581,10 @@ class MainActivity:ComponentActivity(){
         ))
     }
     private fun stopPlayback(clearRoom:Boolean){
-        ++generation;++inputRequest;task?.cancel(true);shortTask?.cancel(true)
-        release();stopChat()
+        ++inputRequest;shortTask?.cancel(true)
+        playback.stop(clearRoom);stopChat()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
-        if(clearRoom){current=null;result=null;index=0;lines.isEnabled=false;videoRatio=16f/9f}
+        if(clearRoom){lines.isEnabled=false;videoRatio=16f/9f}
         refreshMini();status.text="已停止播放"
         if(selectedTab==0&&!wide)showNotice("已停止播放")
     }
@@ -961,11 +934,11 @@ class MainActivity:ComponentActivity(){
             "音频："+(audio?.sampleMimeType?:"未解析"),
             "缓冲："+(p?.totalBufferedDuration?:0L)+" ms",
             "缓冲策略："+bufferProfile.label,
-            "房间解析："+(resolveMs?.let{it.toString()+" ms"}?:"暂无"),
-            "媒体首帧："+(firstFrameMs?.let{it.toString()+" ms"}?:"暂无"),
-            "进入直播至首帧："+(endToEndMs?.let{it.toString()+" ms"}?:"暂无"),
+            "房间解析："+(playback.resolveMs?.let{it.toString()+" ms"}?:"暂无"),
+            "媒体首帧："+(playback.firstFrameMs?.let{it.toString()+" ms"}?:"暂无"),
+            "进入直播至首帧："+(playback.endToEndMs?.let{it.toString()+" ms"}?:"暂无"),
             "最近收藏刷新："+(favoritesController.lastRefreshMs?.let{it.toString()+" ms"}?:"暂无"),
-            "最近错误："+lastPlaybackError.ifBlank{"无记录"},
+            "最近错误："+playback.lastPlaybackError.ifBlank{"无记录"},
             "H.265 FLV："+if(LiveResolver.hevcFlvEnabled())"已启用/检测到硬件解码器" else "关闭或无硬件解码器"
         ).joinToString("\n")
         AlertDialog.Builder(this).setTitle("播放诊断（不含链接或凭据）").setMessage(report)
@@ -1083,7 +1056,7 @@ class MainActivity:ComponentActivity(){
             val intent=Intent(this,AudioService::class.java).setAction(AudioService.START).putExtra("platform",room.platform.name).putExtra("id",room.id)
             runCatching{
                 startForegroundService(intent)
-                ++generation;task?.cancel(true);release();stopChat();updateChatAction()
+                playback.stop(false);stopChat();updateChatAction()
                 status.text="已切换后台音频，通知栏可暂停或停止"
             }.onFailure{status.text="无法启动后台音频："+it.message}
         }.show()
@@ -1141,137 +1114,55 @@ class MainActivity:ComponentActivity(){
     private fun open(r:Room,automatic:Boolean=false){
         if(r.platform==Platform.XIAOHONGSHU&&r.id=="home"){openOfficial(r.platform,"");return}
         if(!automatic)selectTab(0)
-        playerLocked=false;clearHud()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
-        task?.cancel(true);val ticket=++generation
-        resetPlayback(keepInstance=true)
-        suspended=null;autoResumeAllowed=true;resolveStarted=SystemClock.elapsedRealtime();resolveMs=null;firstFrameMs=null;endToEndMs=null
-        if(!automatic)refreshAttempts=0
-        cancelDeferred();attemptedDeferred.clear()
-        if(current!=r){voiceOnly=false;voiceSuppressed=false;lastPlaybackError=""}
-        lineAttempts=0
-        current=r;result=null;index=0;resolving=true;videoRatio=16f/9f;refreshMini()
-        if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
-        if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
-        voiceToggle.visibility=if(r.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
-        if(chatEnabled)startChat(r)
-        platform.setSelection(r.platform.ordinal);input.setText(r.id);lines.isEnabled=false
-        status.text="正在解析 "+r.platform.label
-        (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
-        val compatibility=automatic&&refreshAttempts>0
-        task=NetworkScope.submit(executor){
-            val found=runCatching{LiveResolver.resolve(r,forceAvc=compatibility)}
-            runOnUiThread{
-                if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
-                found.onSuccess{
-                    resolveMs=SystemClock.elapsedRealtime()-resolveStarted
-                    resolving=false;result=it;lines.isEnabled=it.streams.isNotEmpty()||it.deferred.isNotEmpty()
-                    rememberRoom(r,it.title)
-                    if(r.platform==Platform.XIAOHONGSHU){
-                        favoritesController.observeRoom(r,LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},!it.replay,it.hostId,it.replay),!it.replay)
-                    }
-                    play(0)
-                }
-                    .onFailure{release();status.text=it.message?:"解析失败"}
-            }
-        }
+        playback.open(r,automatic)
     }
-    private fun play(i:Int){
-        val r=result?:return;val stream=r.streams.getOrNull(i)?:return
-        stream.deferredLine?.let{attemptedDeferred.add(it)}
-        val enhanced=stream.enhancedFlv&&!stream.hls
-        val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)
-        resetPlayback(keepInstance=reuse);index=i
-        autoResumeAllowed=true;firstFrameStarted=SystemClock.elapsedRealtime();firstFrameMs=null
-        val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
-        val p=player?:PlaybackSources.builder(this,factory,stream,profile=bufferProfile).build().also{
-            playerProfile=bufferProfile;playerEnhanced=enhanced
+    private fun playbackEvents()=object:PlayerController.Events{
+        override fun reset(){
+            clearHud();playerLocked=false
+            if(::video.isInitialized)video.keepScreenOn=false
+            voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
+            setOverlayVisible(false)
+            if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
         }
-        p.setAudioAttributes(AudioAttributes.DEFAULT,true);p.setHandleAudioBecomingNoisy(true);p.volume=playerVolume
-        player=p;video.player=p;applyVoice(p);refreshMini()
-        status.text=stream.label+" · 连接中"
-        val epoch=++playbackEpoch
-        fun valid()=player===p&&playbackEpoch==epoch
-        val listener=object:Player.Listener{
-            override fun onRenderedFirstFrame(){
-                if(!valid())return
-                if(firstFrameMs==null){
-                    val now=SystemClock.elapsedRealtime();firstFrameMs=now-firstFrameStarted
-                    if(endToEndMs==null&&resolveStarted>0L)endToEndMs=now-resolveStarted
-                    status.text=stream.label+" · 已播放"
-                }
-                startVoiceProbe(p);showOverlay()
-            }
-            override fun onVideoSizeChanged(videoSize:VideoSize){
-                if(valid()&&videoSize.width>0&&videoSize.height>0){
-                    videoRatio=(videoSize.width*videoSize.pixelWidthHeightRatio/videoSize.height).coerceIn(0.55f,2.4f)
-                    if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
-                }
-            }
-            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
-                if(!valid())return
-                voicePause.text=if(playWhenReady)"暂停" else "继续"
-                if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)autoResumeAllowed=playWhenReady
-                updateScreenAwake(p);refreshMini()
-                if(!playWhenReady)showOverlay()else if(overlayVisible)showOverlay()
-            }
-            override fun onIsPlayingChanged(isPlaying:Boolean){
-                if(!valid())return
-                refreshMini();chatHandler.removeCallbacks(watchTick);recordWatch()
-                if(isPlaying){watchingSince=SystemClock.elapsedRealtime();chatHandler.postDelayed(watchTick,30_000);if(p.videoFormat!=null)startVoiceProbe(p)}
-            }
-            override fun onPlaybackStateChanged(state:Int){
-                if(!valid())return
-                updateScreenAwake(p)
-                stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
-                if(state==Player.STATE_READY)status.text=stream.label+" · 播放就绪"
-                if(state==Player.STATE_BUFFERING&&p.playWhenReady){
-                    val timeout=Runnable{if(valid()&&p.playbackState==Player.STATE_BUFFERING&&p.playWhenReady)failover(p,"连接或缓冲超时")}
-                    stallTimeout=timeout;chatHandler.postDelayed(timeout,25_000)
-                }
-                if(state==Player.STATE_ENDED&&current?.platform!=Platform.DIRECT&&!r.replay)failover(p,"直播流结束")
-            }
-            override fun onPlayerError(error:PlaybackException){if(valid())failover(p,error.errorCodeName)}
+        override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
+            if(changed){voiceOnly=false;voiceSuppressed=false}
+            videoRatio=16f/9f
+            if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
+            if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
+            voiceToggle.visibility=if(room.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
+            if(chatEnabled)startChat(room)
+            platform.setSelection(room.platform.ordinal);input.setText(room.id)
+            (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(input.windowToken,0)
         }
-        playerListener=listener;p.addListener(listener)
-        // The source is built per stream, with independent headers/extractors.
-        // Reuse the player only for compatible buffer profiles and extractor types.
-        p.setMediaSource(PlaybackSources.source(stream,bufferProfile,r.replay,current?.platform==Platform.DIRECT))
-        p.playWhenReady=true;p.prepare()
-    }
-    private fun failover(p:ExoPlayer,reason:String){
-        if(player!==p)return
-        lastPlaybackError=reason.take(120)
-        stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
-        if(retryTimeout!=null||deferredTask!=null)return
-        val r=result?:return
-        val room=current?:return
-        val ticket=generation
-        val sourceEpoch=playbackEpoch
-        val next=LineChoices.nextKnown(r,index)
-        val action=Runnable{
-            retryTimeout=null
-            if(player!==p||ticket!=generation||sourceEpoch!=playbackEpoch||isDestroyed)return@Runnable
-            if(next!=null&&lineAttempts<5){
-                lineAttempts++;play(next)
-            }else if(lineAttempts<5&&r.deferred.any{it !in attemptedDeferred}){
-                lineAttempts++;loadDeferred(r.deferred.first{it !in attemptedDeferred},true)
-            }else if((room.platform!=Platform.DIRECT||r.streams.getOrNull(index)?.enhancedFlv==true)&&refreshAttempts<2){
-                refreshAttempts++;open(room,true)
-            }else{
-                release();status.text="播放失败："+reason+"；请手动重连或打开官方网页"
-            }
+        override fun roomResolved(room:Room,resolved:Resolved){
+            rememberRoom(room,resolved.title)
+            if(room.platform==Platform.XIAOHONGSHU)favoritesController.observeRoom(room,LiveResolver.RoomStatus(resolved.anchor.ifBlank{resolved.title},!resolved.replay,resolved.hostId,resolved.replay),!resolved.replay)
         }
-        status.text="播放异常："+reason+"，尝试恢复"
-        retryTimeout=action;chatHandler.postDelayed(action,1500)
+        override fun attach(player:ExoPlayer?){
+            if(!::video.isInitialized)return
+            video.player=player
+            if(player!=null){player.volume=playerVolume;applyVoice(player)}
+        }
+        override fun changed(){
+            if(isDestroyed)return
+            if(::lines.isInitialized)lines.isEnabled=!resolving&&result?.let{it.streams.isNotEmpty()||it.deferred.isNotEmpty()}==true
+            player?.let{if(::video.isInitialized)updateScreenAwake(it)}
+            refreshMini()
+        }
+        override fun firstFrame(player:ExoPlayer){startVoiceProbe(player);showOverlay()}
+        override fun videoRatio(ratio:Float){
+            videoRatio=ratio
+            if(!wide&&!isInPictureInPictureMode&&::playerFrame.isInitialized)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
+        }
+        override fun playWhenReady(player:ExoPlayer,ready:Boolean){
+            if(::voicePause.isInitialized)voicePause.text=if(ready)"暂停" else "继续"
+            if(!ready||overlayVisible)showOverlay()
+        }
+        override fun playing(player:ExoPlayer,playing:Boolean){if(playing&&player.videoFormat!=null)startVoiceProbe(player)}
+        override fun message(message:String){if(!isDestroyed&&::status.isInitialized)status.text=message.replace(Regex("https?://\\S+"),"[链接]").take(200)}
     }
     private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=selectedTab==0&&!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
-    private fun recordWatch(){
-        if(watchingSince==0L)return
-        val elapsed=SystemClock.elapsedRealtime()-watchingSince
-        watchingSince=0L
-        if(current?.let{history.add(it,elapsed)}==true)getPreferences(MODE_PRIVATE).edit().putString("watchHistory",history.dump()).apply()
-    }
     private fun installGestures(){
         val detector=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent):Boolean{gestureAxis=0;return true}
@@ -1323,49 +1214,13 @@ class MainActivity:ComponentActivity(){
             handled||event.actionMasked==MotionEvent.ACTION_DOWN
         }
     }
-    private fun cancelDeferred(){
-        ++deferredGeneration;deferredTask?.cancel(true);deferredTask=null
-    }
-    private fun loadDeferred(line:DeferredLine,automatic:Boolean){
-        val room=current?:return
-        val original=result?:return
-        retryTimeout?.let{chatHandler.removeCallbacks(it)};retryTimeout=null
-        stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
-        cancelDeferred();val ticket=deferredGeneration
-        val roomTicket=generation
-        attemptedDeferred.add(line)
-        status.text="正在解析 "+line.label
-        deferredTask=NetworkScope.submit(executor){
-            val found=runCatching{LiveResolver.resolveDeferred(room,line)}
-            runOnUiThread{
-                if(roomTicket!=generation||ticket!=deferredGeneration||current!=room||isDestroyed)return@runOnUiThread
-                deferredTask=null
-                found.onSuccess{stream->
-                    val existing=result?:original
-                    val next=LineChoices.withFreshStream(existing,stream)
-                    result=next
-                    lines.isEnabled=true
-                    play(next.streams.lastIndex)
-                }.onFailure{
-                    if(automatic){
-                        val next=result?.deferred?.firstOrNull{it !in attemptedDeferred}
-                        if(next!=null&&lineAttempts<5){lineAttempts++;loadDeferred(next,true)}
-                        else if(refreshAttempts<2){refreshAttempts++;open(room,true)}
-                        else{release();status.text="备用线路不可用，请手动重连"}
-                    }else status.text="线路解析失败，原播放不受影响"
-                }
-            }
-        }
-    }
     private fun choose(){
         val r=result?:return
         val choices=LineChoices.choices(r)
         ui.chooseSheet("选择线路 / 画质",choices.map{it.label},LineChoices.selected(r,index,choices),choices.map{choice->
             if(choice.deferred!=null)"按需获取新签名" else r.streams.getOrNull(choice.index?:-1)?.let{if(it.hls)"HLS" else if(it.enhancedFlv)"HEVC-FLV" else "FLV / 媒体"}.orEmpty()
         }){i->
-            cancelDeferred();lineAttempts=0;refreshAttempts=0;attemptedDeferred.clear()
-            val choice=choices[i]
-            choice.index?.let{play(it)}?:choice.deferred?.let{loadDeferred(it,false)}
+            playback.selectLine(r,choices[i])
         }
     }
     private fun browserRoom(r:Room){
@@ -1380,11 +1235,10 @@ class MainActivity:ComponentActivity(){
         }
     }
     private fun showHistory(){
-        recordWatch()
-        if(player?.isPlaying==true)watchingSince=SystemClock.elapsedRealtime()
+        val (total,top)=playback.watchStats()
         fun duration(s:Long)=((s/3600).toString()+"小时 "+((s%3600)/60)+"分钟 "+(s%60)+"秒")
-        val entries=history.top().joinToString("\n"){it.first+"："+duration(it.second)}
-        AlertDialog.Builder(this).setTitle("累计观看时长").setMessage("总计："+duration(history.total())+"\n\n"+entries.ifBlank{"暂无记录"}).setPositiveButton("关闭",null).show()
+        val entries=top.joinToString("\n"){it.first+"："+duration(it.second)}
+        AlertDialog.Builder(this).setTitle("累计观看时长").setMessage("总计："+duration(total)+"\n\n"+entries.ifBlank{"暂无记录"}).setPositiveButton("关闭",null).show()
     }
     private fun rotate(){
         if(playerLocked){togglePlayerLock();return}
@@ -1392,48 +1246,18 @@ class MainActivity:ComponentActivity(){
         requestedOrientation=if(wide)ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         applyPageLayout()
     }
-    private fun resetPlayback(keepInstance:Boolean=false){
-        ++playbackEpoch;cancelDeferred();clearHud();playerLocked=false
-        chatHandler.removeCallbacks(watchTick);recordWatch();video.keepScreenOn=false
-        voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
-        stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null
-        retryTimeout?.let{chatHandler.removeCallbacks(it)};retryTimeout=null
-        setOverlayVisible(false)
-        val old=player
-        playerListener?.let{old?.removeListener(it)};playerListener=null
-        if(keepInstance&&old!=null){
-            old.playWhenReady=false;old.stop();old.clearMediaItems()
-        }else{
-            player=null;video.player=null;old?.release();playerProfile=null;playerEnhanced=null
-        }
-        if(::voiceStage.isInitialized)voiceStage.visibility=View.GONE
-        resolving=false;refreshMini()
-    }
-    private fun release(){
-        autoResumeAllowed=false;suspended=null;resetPlayback()
-    }
     override fun onStart(){
         super.onStart()
         if(selectedTab==1)discoveryController?.show()
         if(selectedTab==3)showSettings()
-        val resume=suspended?:return
-        suspended=null
-        if(AudioService.active||isInPictureInPictureMode)return
-        val room=current?:return
-        when(resume.action(SystemClock.elapsedRealtime(),result?.streams?.getOrNull(index)!=null)){
-            ResumeAction.NONE->Unit
-            ResumeAction.REUSE_LINE->{autoResumeAllowed=true;play(index)}
-            ResumeAction.RESOLVE_ROOM->{autoResumeAllowed=true;open(room,true)}
-        }
+        playback.resume(!AudioService.active&&!isInPictureInPictureMode)
     }
     override fun onStop(){
-        super.onStop();discoveryController?.hide()
+        super.onStop();discoveryController?.hide();favoritesController.cancelRefresh()
         if(isInPictureInPictureMode){stopChat();updateChatAction();return}
-        val resume=ResumeSnapshot(autoResumeAllowed&&(resolving||player?.playWhenReady==true)&&!AudioService.active,SystemClock.elapsedRealtime())
-        stopChat();updateChatAction();favoritesController.cancelRefresh()
-        ++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true)
-        release();suspended=resume
-        status.text=if(resume.shouldResume)"返回前台后自动恢复直播" else "已停止播放"
+        stopChat();updateChatAction();++inputRequest;shortTask?.cancel(true)
+        val resume=playback.suspend(!AudioService.active)
+        status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){entryDialog?.dismiss();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();chatHandler.removeCallbacks(watchTick);stopChat();favoritesController.close();++generation;++inputRequest;shortTask?.cancel(true);task?.cancel(true);release();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){entryDialog?.dismiss();clearHud();clearNotice();chatHandler.removeCallbacks(hideOverlay);discoveryController?.close();stopChat();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }
