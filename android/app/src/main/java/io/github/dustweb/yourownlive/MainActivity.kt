@@ -148,7 +148,7 @@ class MainActivity:ComponentActivity(){
         PlayerOverlayController(this,ui,{player},{result},{current},{index},{wide},{voiceOnly},
             {selectedTab==0},{chatEnabled},{favoritesController.contains(it)},{toggleFavorite(it)},
             {if(wide)rotate()else selectTab(1)},{rotate()},{chatController.toggleChat()},{choose()},
-            {sleepTimerMenu()},{player?.isPlaying==true&&playback.firstFrameMs!=null&&player?.videoFormat!=null&&!voiceOnly&&!isInPictureInPictureMode&&selectedTab==0},{settingsController?.refresh()},{showNotice(it)})
+            {sleepTimerMenu()},{player?.isPlaying==true&&playback.firstFrameMs!=null&&player?.videoFormat!=null&&!voiceOnly&&!isInPictureInPictureMode&&selectedTab==0},{if(::playback.isInitialized)playback.technicalInfo()else null},{settingsController?.refresh()},{showNotice(it)})
     }
     private val aspectMode get()=playerOverlay.aspectMode
     private val playerVolume get()=playerOverlay.playerVolume
@@ -586,7 +586,7 @@ class MainActivity:ComponentActivity(){
             ),listOf(SettingsController.Toggle("滚动弹幕","在视频上显示接收到的聊天消息",{danmakuOptions.scrolling}){on->
                 chatController.setScrolling(on)
                 status.text=if(on)"滚动弹幕已开启" else "滚动弹幕已关闭"
-            }))
+            },SettingsController.Toggle("显示播放技术信息（极客浮层）","分辨率、帧率、编码、协议及首帧耗时",{playerOverlay.geekEnabled}){on->playerOverlay.setGeekEnabled(on)}))
             controller.group("账号与收藏",listOf(
                 entry("平台账号","本地网页凭据检测，不代表服务端认证",{SessionCookies.cachedLocalCount()?.let{"$it 个平台"}?:"待检测"}){loginMenu()},
                 entry("官方平台网页","直接进入各平台直播入口"){officialMenu()},
@@ -596,7 +596,7 @@ class MainActivity:ComponentActivity(){
                 entry("最近观看","重新打开最近浏览的直播间"){showRecentRooms()},
                 entry("观看统计","查看累计观看时长"){showHistory()}
             ))
-            controller.group("支持与诊断",listOf(entry("播放诊断","查看解码、线路与最近错误"){diagnostics()}))
+            controller.group("支持与诊断",listOf(entry("播放诊断","查看解码、线路与最近错误"){diagnostics()},entry("复制排障诊断信息","仅复制脱敏技术字段，不读取地址、登录或同步凭据"){copyDiagnostics()}))
         }
         settingsController?.refresh()
         refreshLoginStatus(false)
@@ -910,33 +910,22 @@ class MainActivity:ComponentActivity(){
             else voiceHint.visibility=View.VISIBLE
         }
     }
+    private fun diagnosticReport():String{
+        val version=packageManager.getPackageInfo(packageName,0)
+        return DiagnosticsReport.build(DiagnosticsReport.Snapshot(
+            version.versionName.orEmpty(),version.longVersionCode,Build.VERSION.SDK_INT,
+            Build.MANUFACTURER+" "+Build.MODEL,ThemeSettings.mode(this),bufferProfile,
+            playback.decoderMode,playback.qualityPreference,playback.cellularGuard,current?.platform,
+            playback.technicalInfo(),playback.resolveMs,playback.endToEndMs,playback.lastFailure))
+    }
+    private fun copyDiagnostics(report:String=diagnosticReport()){
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("排障诊断",report))
+        status.text="已复制脱敏诊断信息"
+    }
     private fun diagnostics(){
-        val p=player
-        val r=current
-        val video=p?.videoFormat
-        val audio=p?.audioFormat
-        val state=when(p?.playbackState){Player.STATE_READY->"就绪";Player.STATE_BUFFERING->"缓冲";Player.STATE_ENDED->"结束";else->"未播放"}
-        val report=listOf(
-            "版本："+(packageManager.getPackageInfo(packageName,0).versionName?:""),
-            "设备："+Build.MANUFACTURER+" "+Build.MODEL+" / Android "+Build.VERSION.RELEASE,
-            "平台："+(r?.platform?.label?:"未选择"),
-            "状态："+state,
-            "线路："+(result?.streams?.getOrNull(index)?.let{if(it.enhancedFlv)"扩展FLV" else if(it.hls)"HLS" else "普通FLV/媒体"}?:"无"),
-            "视频："+(video?.let{it.sampleMimeType+" "+it.width+"×"+it.height}?:"未解析"),
-            "音频："+(audio?.sampleMimeType?:"未解析"),
-            "缓冲："+(p?.totalBufferedDuration?:0L)+" ms",
-            "缓冲策略："+bufferProfile.label,
-            "解码模式："+playback.decoderMode.label,
-            "房间解析："+(playback.resolveMs?.let{it.toString()+" ms"}?:"暂无"),
-            "媒体首帧："+(playback.firstFrameMs?.let{it.toString()+" ms"}?:"暂无"),
-            "进入直播至首帧："+(playback.endToEndMs?.let{it.toString()+" ms"}?:"暂无"),
-            "最近收藏刷新："+(favoritesController.lastRefreshMs?.let{it.toString()+" ms"}?:"暂无"),
-            "最近错误："+playback.lastPlaybackError.ifBlank{"无记录"},
-            "H.265 FLV："+if(LiveResolver.hevcFlvEnabled())"已启用/检测到硬件解码器" else "关闭或无硬件解码器"
-        ).joinToString("\n")
-        AlertDialog.Builder(this).setTitle("播放诊断（不含链接或凭据）").setMessage(report)
-            .setPositiveButton("复制"){_,_->(getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("播放诊断",report))}
-            .setNegativeButton("关闭",null).show()
+        val report=diagnosticReport()
+        AlertDialog.Builder(this).setTitle("播放诊断（脱敏）").setMessage(report)
+            .setPositiveButton("复制"){_,_->copyDiagnostics(report)}.setNegativeButton("关闭",null).show()
     }
     private fun toggleVoice(){
         val p=player

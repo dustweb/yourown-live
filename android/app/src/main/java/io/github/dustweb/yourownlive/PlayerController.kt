@@ -99,6 +99,8 @@ internal class PlayerController(
         private set
     var lastPlaybackError=""
         private set
+    var lastFailure:PlaybackFailure?=null
+        private set
     var bufferProfile=runCatching{BufferProfile.valueOf(preferences.getString("bufferProfile","BALANCED").orEmpty())}.getOrDefault(BufferProfile.BALANCED)
         set(value){field=value;preferences.edit().putString("bufferProfile",value.name).apply()}
 
@@ -198,6 +200,7 @@ internal class PlayerController(
                     val chosen=PlaybackPolicy.selectStreamIndex(resolved.streams,pref,false,CellularGuardMode.OFF)
                     if(chosen>=0)play(chosen)else scheduleReconnect(room,"未获取直播线路")
                 }.onFailure{
+                    lastFailure=PlaybackFailure(room.platform,DiagnosticStage.RESOLVE,PlaybackFailure.classify(it),elapsedMs=SystemClock.elapsedRealtime()-resolveStarted)
                     if(it is RoomOfflineException){stop(false);events.message("主播已下播")}
                     else if(checkLive||automatic)scheduleReconnect(room,"直播解析失败")
                     else{stop(false);events.message(it.message?:"解析失败")}
@@ -219,6 +222,7 @@ internal class PlayerController(
                 playerProfile=bufferProfile;playerEnhanced=enhanced;playerDecoder=decoderMode
             }
         }catch(e:Exception){
+            lastFailure=PlaybackFailure(current?.platform,DiagnosticStage.PLAYBACK,DiagnosticError.INITIALIZATION,elapsedMs=SystemClock.elapsedRealtime()-firstFrameStarted)
             stop(false);events.message("播放器初始化失败");return
         }
         player=p
@@ -238,9 +242,10 @@ internal class PlayerController(
             }
             override fun onVideoSizeChanged(videoSize:VideoSize){
                 if(valid()&&videoSize.width>0&&videoSize.height>0){
-                    events.videoRatio((videoSize.width*videoSize.pixelWidthHeightRatio/videoSize.height).coerceIn(0.55f,2.4f))
+                    events.videoRatio((videoSize.width*videoSize.pixelWidthHeightRatio/videoSize.height).coerceIn(0.55f,2.4f));events.changed()
                 }
             }
+            override fun onTracksChanged(tracks:androidx.media3.common.Tracks){if(valid())events.changed()}
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
                 if(!valid())return
                 if(reason==Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST){
@@ -269,7 +274,7 @@ internal class PlayerController(
             override fun onPlayerError(error:PlaybackException){
                 if(!valid())return
                 if(autoResumeAllowed&&decoderRecovery.record(PlaybackPolicy.isDecoderFailure(error.errorCode)))current?.let{events.decoderSuggested(it,decoderMode)}
-                failover(p,error.errorCodeName)
+                failover(p,error.errorCodeName,error.errorCode)
             }
         }
         listener=l;p.addListener(l)
@@ -282,9 +287,18 @@ internal class PlayerController(
             p.playWhenReady=true;p.prepare()
         }catch(e:Exception){failover(p,e.javaClass.simpleName)}
     }
-    private fun failover(p:ExoPlayer,reason:String){
+    private fun failover(p:ExoPlayer,reason:String,code:Int?=null){
         if(closed||player!==p)return
         lastPlaybackError=reason.take(120)
+        val kind=when{
+            code!=null&&PlaybackPolicy.isDecoderFailure(code)->DiagnosticError.DECODER
+            code!=null&&code in 2000..2999->DiagnosticError.NETWORK
+            code!=null->DiagnosticError.MEDIA
+            reason=="连接或缓冲超时"->DiagnosticError.TIMEOUT
+            reason=="直播流结束"->DiagnosticError.ENDED
+            else->DiagnosticError.UNKNOWN
+        }
+        lastFailure=PlaybackFailure(current?.platform,DiagnosticStage.PLAYBACK,kind,code,SystemClock.elapsedRealtime()-firstFrameStarted)
         stallTimeout?.let{main.removeCallbacks(it)};stallTimeout=null
         if(!autoResumeAllowed||retryTimeout!=null||deferredTask!=null)return
         val r=result?:return;val room=current?:return
@@ -332,6 +346,7 @@ internal class PlayerController(
         clearRetry();cancelDeferred();val ticket=deferredGeneration;val roomTicket=generation
         attemptedDeferred.add(line)
         events.message("正在解析 "+line.label)
+        val started=SystemClock.elapsedRealtime()
         deferredTask=NetworkScope.submit(worker){
             val found=runCatching{LiveResolver.resolveDeferred(room,line)}
             main.post{
@@ -341,6 +356,7 @@ internal class PlayerController(
                     val next=LineChoices.withFreshStream(result?:original,stream)
                     result=next;events.changed();play(next.streams.lastIndex)
                 }.onFailure{
+                    lastFailure=PlaybackFailure(room.platform,DiagnosticStage.DEFERRED,PlaybackFailure.classify(it),elapsedMs=SystemClock.elapsedRealtime()-started)
                     if(automatic&&autoResumeAllowed){
                         val next=result?.deferred?.firstOrNull{it !in attemptedDeferred}
                         if(next!=null)loadDeferred(next,true)
@@ -359,6 +375,25 @@ internal class PlayerController(
         if(watchingSince==0L)return
         val elapsed=SystemClock.elapsedRealtime()-watchingSince;watchingSince=0L
         if(current?.let{history.add(it,elapsed)}==true)preferences.edit().putString("watchHistory",history.dump()).apply()
+    }
+    fun technicalInfo():PlaybackTechnicalInfo?{
+        val p=player?.takeIf{it.mediaItemCount>0}?:return null
+        val format=p.videoFormat?:return null
+        val codec=when(format.sampleMimeType){
+            "video/avc"->VideoCodec.AVC
+            "video/hevc"->VideoCodec.HEVC
+            "video/av01"->VideoCodec.AV1
+            "video/x-vnd.on2.vp9"->VideoCodec.VP9
+            else->VideoCodec.OTHER
+        }
+        val stream=result?.streams?.getOrNull(index)
+        val protocol=when{
+            stream==null->PlaybackProtocol.NONE
+            stream.hls->PlaybackProtocol.HLS
+            current?.platform==Platform.DIRECT->PlaybackProtocol.MEDIA
+            else->PlaybackProtocol.FLV
+        }
+        return PlaybackTechnicalInfo(format.width,format.height,format.frameRate,codec,decoderMode,protocol,firstFrameMs)
     }
     fun shouldRestore()=suspended?.shouldResume==true||(autoResumeAllowed&&(resolving||player?.playWhenReady==true))
     fun watchStats():Pair<Long,List<Pair<String,Long>>>{

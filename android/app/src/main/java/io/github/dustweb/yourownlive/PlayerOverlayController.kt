@@ -40,6 +40,7 @@ internal class PlayerOverlayController(
     private val onQuality:()->Unit,
     private val onTimer:()->Unit,
     private val canCapture:()->Boolean,
+    private val technicalInfo:()->PlaybackTechnicalInfo?,
     private val onSettingsChanged:()->Unit,
     private val showNotice:(String)->Unit
 ){
@@ -81,6 +82,11 @@ internal class PlayerOverlayController(
     var playerLocked=false
     private lateinit var overlayLock:ImageButton
     private lateinit var overlayDetails:TextView
+    private lateinit var geekInfo:TextView
+    var geekEnabled=prefs.getBoolean("geekInfo",false)
+        private set
+    private var geekInsetTop=0
+    private var geekInsetRight=0
     private lateinit var gestureHud:LinearLayout
     private lateinit var hudLabel:TextView
     private lateinit var hudValue:TextView
@@ -92,9 +98,36 @@ internal class PlayerOverlayController(
 
     fun bind(frame:FrameLayout,view:PlayerView){
         playerFrame=frame;video=view
-        applyAspectMode();buildPlayerOverlay();buildGestureHud()
+        applyAspectMode();buildGeekOverlay();buildPlayerOverlay();buildGestureHud()
         ViewCompat.setOnApplyWindowInsetsListener(frame){_,insets->applyOverlayInsets(insets);insets}
         installGestures()
+    }
+    private fun buildGeekOverlay(){
+        geekInfo=ui.label("",10f,Color.WHITE).apply{
+            background=ui.shape(0x99000000.toInt(),6)
+            setPadding(dp(7),dp(4),dp(7),dp(4));maxLines=2
+            ellipsize=TextUtils.TruncateAt.END
+            isClickable=false;isFocusable=false;visibility=View.GONE
+        }
+        playerFrame.addView(geekInfo,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.RIGHT))
+    }
+    fun setGeekEnabled(enabled:Boolean){
+        geekEnabled=enabled;prefs.edit().putBoolean("geekInfo",enabled).apply()
+        updateGeek()
+    }
+    fun updateGeek(){
+        if(!::geekInfo.isInitialized)return
+        val info=if(geekEnabled&&watchVisible()&&!voiceOnly()&&!activity.isInPictureInPictureMode)technicalInfo()else null
+        if(info==null){geekInfo.visibility=View.GONE;return}
+        val text=info.summary()
+        if(geekInfo.text.toString()!=text)geekInfo.text=text
+        geekInfo.visibility=View.VISIBLE
+        val lp=geekInfo.layoutParams as FrameLayout.LayoutParams
+        val top=geekInsetTop+dp(if(overlayVisible)68 else 6)
+        val right=geekInsetRight+dp(6)
+        if(lp.topMargin!=top||lp.rightMargin!=right){
+            lp.topMargin=top;lp.rightMargin=right;geekInfo.layoutParams=lp
+        }
     }
     fun localControls():LinearLayout{
         val row=row()
@@ -200,7 +233,7 @@ internal class PlayerOverlayController(
         overlayChat.setColorFilter(if(chatEnabled())MobileUi.videoAccent else MobileUi.videoText)
         overlayQuality.isEnabled=result!=null
         overlayQuality.alpha=if(result!=null)1f else 0.4f
-        updateFavorite()
+        updateFavorite();updateGeek()
     }
     fun setOverlayVisible(visible:Boolean){
         if(!::overlayTop.isInitialized)return
@@ -236,6 +269,7 @@ internal class PlayerOverlayController(
         if(!::overlayLock.isInitialized)return
         val safe=if(wide()&&!activity.isInPictureInPictureMode)insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout()) else null
         val left=safe?.left?:0;val right=safe?.right?:0
+        geekInsetTop=safe?.top?:0;geekInsetRight=right;updateGeek()
         fun margins(view:View,top:Int,bottom:Int){
             val lp=view.layoutParams as FrameLayout.LayoutParams
             if(lp.leftMargin!=left||lp.rightMargin!=right||lp.topMargin!=top||lp.bottomMargin!=bottom){
