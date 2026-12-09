@@ -23,7 +23,7 @@ import java.util.concurrent.Future
 class DualActivity:Activity(){
     private val worker=Executors.newFixedThreadPool(2)
     private var audible=0
-    private data class Pane(val input:EditText,val select:Spinner,val status:TextView,val video:PlayerView,var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,var result:Resolved?=null,var line:Int=0,var room:Room?=null,val attempted:MutableSet<DeferredLine> = HashSet())
+    private data class Pane(val input:EditText,val select:Spinner,val status:TextView,val video:PlayerView,var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,var result:Resolved?=null,var line:Int=0,var room:Room?=null,val attempted:MutableSet<DeferredLine> = HashSet(),var switching:Boolean=false)
     private val panes=ArrayList<Pane>()
     private val ui=MobileUi(this)
     private fun dp(n:Int)=ui.dp(n)
@@ -66,7 +66,7 @@ class DualActivity:Activity(){
     }
     private fun open(i:Int){
         val pane=panes[i];val value=pane.input.text.toString();val platform=Platform.entries[pane.select.selectedItemPosition.coerceAtLeast(0)]
-        val ticket=++pane.generation;pane.task?.cancel(true);release(pane);pane.result=null;pane.room=null;pane.attempted.clear();pane.status.text="正在解析"
+        val ticket=++pane.generation;pane.task?.cancel(true);release(pane);pane.result=null;pane.room=null;pane.attempted.clear();pane.switching=false;pane.status.text="正在解析"
         pane.task=NetworkScope.submit(worker){
             val result=runCatching{val room=ShareLink.resolve(value,platform);room to LiveResolver.resolve(room)}
             runOnUiThread{
@@ -77,7 +77,7 @@ class DualActivity:Activity(){
     }
     private fun play(i:Int,index:Int){
         val pane=panes[i];val result=pane.result?:return;val stream=result.streams.getOrNull(index)?:return
-        release(pane);pane.line=index
+        release(pane);pane.line=index;pane.switching=false;stream.deferredLine?.let{pane.attempted.add(it)}
         val source=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
         val player=PlaybackSources.builder(this,source,stream,PlaybackSources.Mode.DUAL).build()
         pane.player=player;pane.video.player=player;applyAudio()
@@ -85,9 +85,10 @@ class DualActivity:Activity(){
         player.addListener(object:Player.Listener{
             override fun onIsPlayingChanged(isPlaying:Boolean){pane.video.keepScreenOn=isPlaying}
             override fun onPlayerError(error:PlaybackException){
-                if(pane.player!==player)return
-                if(index+1<result.streams.size&&index<4)pane.video.post{if(pane.player===player)play(i,index+1)}
-                else if(result.deferred.any{it !in pane.attempted}&&pane.attempted.size<4)pane.video.post{if(pane.player===player)loadDeferred(i,result.deferred.first{it !in pane.attempted},true)}
+                if(pane.player!==player||pane.switching)return
+                val next=LineChoices.nextKnown(result,index)
+                if(next!=null&&index<4)pane.video.post{if(pane.player===player&&!pane.switching)play(i,next)}
+                else if(result.deferred.any{it !in pane.attempted}&&pane.attempted.size<4)pane.video.post{if(pane.player===player&&!pane.switching)loadDeferred(i,result.deferred.first{it !in pane.attempted},true)}
                 else pane.status.text="播放失败，可重新连接"
             }
         })
@@ -97,23 +98,28 @@ class DualActivity:Activity(){
     private fun applyAudio(){panes.forEachIndexed{i,p->p.player?.let{it.volume=if(i==audible)1f else 0f;it.setAudioAttributes(AudioAttributes.DEFAULT,i==audible);it.setHandleAudioBecomingNoisy(true)}}}
     private fun choose(i:Int){
         val pane=panes[i];val result=pane.result?:return
-        AlertDialog.Builder(this).setTitle("线路 / 画质").setSingleChoiceItems((result.streams.map{it.label}+result.deferred.map{it.label+" · 按需解析"}).toTypedArray(),pane.line){d,n->d.dismiss();pane.task?.cancel(true);pane.attempted.clear();if(n<result.streams.size)play(i,n)else loadDeferred(i,result.deferred[n-result.streams.size],false)}.setNegativeButton("取消",null).show()
+        val choices=LineChoices.choices(result)
+        AlertDialog.Builder(this).setTitle("线路 / 画质").setSingleChoiceItems(choices.map{it.label}.toTypedArray(),LineChoices.selected(result,pane.line,choices)){d,n->
+            d.dismiss();++pane.generation;pane.task?.cancel(true);pane.attempted.clear();pane.switching=false
+            val choice=choices[n]
+            choice.index?.let{play(i,it)}?:choice.deferred?.let{loadDeferred(i,it,false)}
+        }.setNegativeButton("取消",null).show()
     }
     private fun loadDeferred(i:Int,line:DeferredLine,automatic:Boolean){
         val pane=panes[i];val room=pane.room?:return;val original=pane.result?:return
         pane.task?.cancel(true);val ticket=++pane.generation
-        pane.attempted.add(line)
+        pane.attempted.add(line);pane.switching=true
         pane.task=NetworkScope.submit(worker){
             val found=runCatching{LiveResolver.resolveDeferred(room,line)}
             runOnUiThread{
                 if(isDestroyed||isFinishing||ticket!=pane.generation)return@runOnUiThread
                 found.onSuccess{stream->
-                    val next=original.streams.filterNot{it.url==stream.url}+stream
-                    pane.result=original.copy(streams=next);play(i,next.lastIndex)
+                    val next=LineChoices.withFreshStream(original,stream)
+                    pane.result=next;play(i,next.streams.lastIndex)
                 }.onFailure{
                     val next=original.deferred.firstOrNull{it !in pane.attempted}
                     if(automatic&&next!=null&&pane.attempted.size<4)loadDeferred(i,next,true)
-                    else pane.status.text="线路不可用，可重新连接"
+                    else{pane.switching=false;pane.status.text="线路不可用，可重新连接"}
                 }
             }
         }

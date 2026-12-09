@@ -88,7 +88,7 @@ class AudioService:Service(){
     private fun play(index:Int){
         val result=resolved?:return
         val line=result.streams.getOrNull(index)?:return
-        switching=false;release()
+        switching=false;release();line.deferredLine?.let{attempted.add(it)}
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(line.headers)
         val p=PlaybackSources.builder(this,factory,line,PlaybackSources.Mode.AUDIO).build()
         player=p
@@ -114,7 +114,8 @@ class AudioService:Service(){
         switching=true
         handler.postDelayed({
             if(player!==p||!active)return@postDelayed
-            if(index+1<(resolved?.streams?.size?:0)&&index<4)play(index+1)
+            val next=resolved?.let{LineChoices.nextKnown(it,index)}
+            if(next!=null&&index<4)play(next)
             else if(room!=null&&resolved?.deferred?.any{it !in attempted}==true&&attempted.size<4)loadAlternative()
             else if(!refreshed&&room!=null){refreshed=true;resolve(room!!)}
             else{release();description="直播音频连接失败";notifyState()}
@@ -131,8 +132,8 @@ class AudioService:Service(){
             handler.post{
                 if(ticket!=generation||!active)return@post
                 found.onSuccess{stream->
-                    val next=original.streams.filterNot{it.url==stream.url}+stream
-                    resolved=original.copy(streams=next);play(next.lastIndex)
+                    val next=LineChoices.withFreshStream(original,stream)
+                    resolved=next;play(next.streams.lastIndex)
                 }.onFailure{
                     if(original.deferred.any{it !in attempted}&&attempted.size<4)loadAlternative()
                     else if(!refreshed){refreshed=true;resolve(r)}

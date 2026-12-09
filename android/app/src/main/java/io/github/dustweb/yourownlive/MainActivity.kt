@@ -1424,6 +1424,7 @@ class MainActivity:Activity(){
     }
     private fun play(i:Int){
         val r=result?:return;val stream=r.streams.getOrNull(i)?:return
+        stream.deferredLine?.let{attemptedDeferred.add(it)}
         val enhanced=stream.enhancedFlv&&!stream.hls
         val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)
         resetPlayback(keepInstance=reuse);index=i
@@ -1493,11 +1494,11 @@ class MainActivity:Activity(){
         val room=current?:return
         val ticket=generation
         val sourceEpoch=playbackEpoch
-        val next=index+1
+        val next=LineChoices.nextKnown(r,index)
         val action=Runnable{
             retryTimeout=null
             if(player!==p||ticket!=generation||sourceEpoch!=playbackEpoch||isDestroyed)return@Runnable
-            if(next<r.streams.size&&lineAttempts<5){
+            if(next!=null&&lineAttempts<5){
                 lineAttempts++;play(next)
             }else if(lineAttempts<5&&r.deferred.any{it !in attemptedDeferred}){
                 lineAttempts++;loadDeferred(r.deferred.first{it !in attemptedDeferred},true)
@@ -1587,10 +1588,10 @@ class MainActivity:Activity(){
                 deferredTask=null
                 found.onSuccess{stream->
                     val existing=result?:original
-                    val next=existing.streams.filterNot{it.url==stream.url}+stream
-                    result=existing.copy(streams=next)
+                    val next=LineChoices.withFreshStream(existing,stream)
+                    result=next
                     lines.isEnabled=true
-                    play(next.lastIndex)
+                    play(next.streams.lastIndex)
                 }.onFailure{
                     if(automatic){
                         val next=result?.deferred?.firstOrNull{it !in attemptedDeferred}
@@ -1604,10 +1605,11 @@ class MainActivity:Activity(){
     }
     private fun choose(){
         val r=result?:return
-        val names=r.streams.map{it.label}+r.deferred.map{it.label+" · 按需解析"}
-        AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(names.toTypedArray(),index){d,i->
+        val choices=LineChoices.choices(r)
+        AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(choices.map{it.label}.toTypedArray(),LineChoices.selected(r,index,choices)){d,i->
             d.dismiss();cancelDeferred();lineAttempts=0;refreshAttempts=0;attemptedDeferred.clear()
-            if(i<r.streams.size)play(i)else loadDeferred(r.deferred[i-r.streams.size],false)
+            val choice=choices[i]
+            choice.index?.let{play(it)}?:choice.deferred?.let{loadDeferred(it,false)}
         }.setNegativeButton("取消",null).show()
     }
     private fun browserRoom(r:Room){

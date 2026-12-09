@@ -20,7 +20,9 @@ class NetworkScopeTest{
             assertTrue(started.await(2,TimeUnit.SECONDS))
             scope.cancel()
             assertTrue(call.isCanceled());assertFalse(unrelated.isCanceled())
-            finish.countDown();future.get(3,TimeUnit.SECONDS)
+            finish.countDown()
+            try{future.get(3,TimeUnit.SECONDS);fail("cancelled scope must not return a result")}
+            catch(e:java.util.concurrent.ExecutionException){assertTrue(e.cause is java.io.InterruptedIOException)}
         }finally{finish.countDown();worker.shutdownNow()}
     }
     @Test fun futureCancellationCancelsNetwork(){

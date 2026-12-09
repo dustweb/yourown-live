@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 // Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
-data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false)
+data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false,val deferredLine:DeferredLine?=null)
 data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false,val deferred:List<DeferredLine> = emptyList())
 object LiveResolver {
     internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
@@ -134,28 +134,20 @@ object LiveResolver {
         return if(key.length>=64)q+"&w_rid="+md5(q+wbi.map{key[it]}.joinToString("").take(32)) else q
     }
     data class RoomStatus(val title:String,val live:Boolean?,val hostId:String="",val replay:Boolean=false)
-    fun roomStatus(r:Room):RoomStatus {
-        val ref=r.page()
-        return when(r.platform){
-            Platform.BILIBILI->{
-                val d=biliRoomInfo(r)
-                RoomStatus(d.optString("title"),when(d.optInt("live_status",-1)){1->true;0,2->false;else->null})
-            }
-            Platform.HUYA->{
-                val d=huyaProfile(huyaRoomId(r.id))
-                RoomStatus(d.optJSONObject("profileInfo")?.optString("nick")?:"",when(d.optString("liveStatus")){"ON"->true;"OFF"->false;else->null})
-            }
-            Platform.DOUYU->{
-                val d=douyuInfo(r)
-                RoomStatus(d.optString("nickname"),when(d.optInt("show_status",-1)){1->true;2,0->false;else->null})
-            }
-            Platform.DOUYIN->{
-                val d=douyinRoom(r)
-                RoomStatus(d.optString("title"),when(d.optInt("status",-1)){2->true;4->false;else->null})
-            }
-            Platform.XIAOHONGSHU->XiaohongshuResolver.status(r)
-            Platform.DIRECT->RoomStatus("",null)
-        }
+    internal fun parseRoomStatus(platform:Platform,d:JSONObject):RoomStatus=when(platform){
+        Platform.BILIBILI->RoomStatus(d.optString("title"),when(d.optInt("live_status",-1)){1->true;0,2->false;else->null},replay=d.optInt("live_status",-1)==2)
+        Platform.HUYA->RoomStatus(d.optJSONObject("profileInfo")?.optString("nick")?:"",when(d.optString("liveStatus")){"ON"->true;"OFF"->false;else->null})
+        Platform.DOUYU->RoomStatus(d.optString("nickname"),when(d.optInt("show_status",-1)){1->true;2,0->false;else->null})
+        Platform.DOUYIN->RoomStatus(d.optString("title"),when(d.optInt("status",-1)){2->true;4->false;else->null})
+        else->RoomStatus("",null)
+    }
+    fun roomStatus(r:Room):RoomStatus=when(r.platform){
+        Platform.BILIBILI->parseRoomStatus(r.platform,biliRoomInfo(r))
+        Platform.HUYA->parseRoomStatus(r.platform,huyaProfile(huyaRoomId(r.id)))
+        Platform.DOUYU->parseRoomStatus(r.platform,douyuInfo(r))
+        Platform.DOUYIN->parseRoomStatus(r.platform,douyinRoom(r))
+        Platform.XIAOHONGSHU->XiaohongshuResolver.status(r)
+        Platform.DIRECT->RoomStatus("",null)
     }
     private fun huya(r:Room,fresh:Boolean):Resolved{
         val ref="https://m.huya.com/"
@@ -235,18 +227,18 @@ object LiveResolver {
         for(line in alternatives.take(2)){
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             val stream=runCatching{douyuStream(rid,douyuPlay(rid,signed,line.rate,line.cdn,true))}.getOrNull()?:continue
-            return Resolved(title,listOf(stream),deferred=alternatives.filter{it!=line})
+            return Resolved(title,listOf(stream.copy(deferredLine=line)),deferred=alternatives)
         }
         error("斗鱼未发现可用 HTTPS 流")
     }
     fun resolveDeferred(room:Room,line:DeferredLine):Stream{
         require(room.platform==Platform.DOUYU)
-        val info=douyuInfo(room)
-        val rid=info.optLong("room_id").takeIf{it>0}?.toString()?:room.id
-        if(info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
+        val info=runCatching{douyuInfo(room)}.getOrNull()
+        val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString()?:room.id
+        if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
         require(rid.all{it.isDigit()})
         // Sign again on demand, never hold the old signed form or URL in metadata.
-        return douyuStream(rid,douyuPlay(rid,douyuSignedRequest(rid),line.rate,line.cdn))?:error("所选斗鱼线路没有可用 HTTPS 地址")
+        return douyuStream(rid,douyuPlay(rid,douyuSignedRequest(rid),line.rate,line.cdn))?.copy(deferredLine=line)?:error("所选斗鱼线路没有可用 HTTPS 地址")
     }
     internal fun douyinRoom(r:Room,fresh:Boolean=false):JSONObject=roomCache.load("douyin:"+r.id,5000,fresh){
         val ref=r.page()

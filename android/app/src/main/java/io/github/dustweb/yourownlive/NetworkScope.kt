@@ -48,8 +48,11 @@ class NetworkScope(private val timeoutMillis:Long=0){
             val scope=NetworkScope(timeoutMillis)
             val future=object:FutureTask<Unit>(Callable{scope.run(block)}){
                 override fun cancel(mayInterruptIfRunning:Boolean):Boolean{
-                    if(!isDone)scope.cancel()
-                    return super.cancel(mayInterruptIfRunning)
+                    return synchronized(scope){
+                        val cancelled=super.cancel(mayInterruptIfRunning)
+                        if(cancelled)scope.cancel()
+                        cancelled
+                    }
                 }
             }
             executor.execute(future)
