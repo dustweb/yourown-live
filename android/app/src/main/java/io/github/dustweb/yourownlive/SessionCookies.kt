@@ -50,6 +50,23 @@ object SessionCookies {
         Platform.XIAOHONGSHU->authenticatedXhsSession(read("https://www.xiaohongshu.com/",xhs)["web_session"])
         Platform.DIRECT->false
     }
+    /** In-memory comparison only; no cookie values or digests leave the app.
+     * A browser return may change an existing login without flipping its boolean. */
+    internal fun webFingerprint(platform:Platform):String?=runCatching{
+        val sources=when(platform){
+            Platform.BILIBILI->listOf("https://api.bilibili.com/" to bili,"https://live.bilibili.com/" to bili)
+            Platform.DOUYIN->listOf("https://www.douyin.com/aweme/v1/web/live/search/" to douyinSearch,"https://live.douyin.com/" to douyin)
+            else->return@runCatching null
+        }
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        for((url,allowed) in sources){
+            digest.update(url.toByteArray(Charsets.UTF_8))
+            read(url,allowed).toSortedMap().forEach{(key,value)->
+                digest.update((key.length.toString()+":"+key+value.length+":"+value).toByteArray(Charsets.UTF_8))
+            }
+        }
+        digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+    }.getOrNull()
     fun douyuDid():String?{
         if(!enabled)return null
         val c=read("https://www.douyu.com/",douyu)

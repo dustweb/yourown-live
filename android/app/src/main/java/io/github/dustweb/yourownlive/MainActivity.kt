@@ -144,6 +144,11 @@ class MainActivity:ComponentActivity(){
         SessionCookies.invalidateLocalLogins()
         if(SessionCookies.enabled)LiveResolver.clearSessionCookies()
         officialLoginReturned()
+        if(outcome.resultCode!=Activity.RESULT_OK){
+            val returned=outcome.data
+            val p=runCatching{Platform.valueOf(returned?.getStringExtra("returnedPlatform").orEmpty())}.getOrNull()
+            if(p!=null)discoveryController?.officialReturned(p,SessionCookies.enabled&&returned?.getBooleanExtra("webSessionChanged",false)==true)
+        }
         if(outcome.resultCode==Activity.RESULT_OK){
             val data=outcome.data
             if(data!=null)runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{open(it)}

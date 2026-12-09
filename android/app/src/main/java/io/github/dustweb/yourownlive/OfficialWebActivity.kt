@@ -18,6 +18,10 @@ class OfficialWebActivity:Activity(){
     private lateinit var web:WebView
     private lateinit var platform:Platform
     private lateinit var currentUrl:TextView
+    private lateinit var nativeOpen:Button
+    private lateinit var nativeHint:TextView
+    private var selectedRoom:Room?=null
+    private var initialFingerprint:String?=null
     private val ui=MobileUi(this)
     private val cookieWorker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
@@ -27,7 +31,23 @@ class OfficialWebActivity:Activity(){
     }
     private fun activePage()=::web.isInitialized&&!isFinishing&&!isDestroyed&&allowed(Uri.parse(web.url.orEmpty()))
     private fun activeXhs()=activePage()&&platform==Platform.XIAOHONGSHU
-    private fun selectRoom(room:Room){setResult(RESULT_OK,Intent().putExtra("platform",room.platform.name).putExtra("id",room.id));finish()}
+    private fun selectRoom(room:Room){selectedRoom=room;finish()}
+    private fun updateNativeTarget(url:String){
+        currentUrl.text=Uri.parse(url).host.orEmpty()
+        val room=if(allowed(Uri.parse(url)))Discovery.officialRoom(platform,url)else null
+        ui.styleButton(nativeOpen,room!=null)
+        nativeHint.visibility=if(room!=null)android.view.View.VISIBLE else android.view.View.GONE
+    }
+    override fun finish(){
+        if(::platform.isInitialized){
+            val data=Intent().putExtra("returnedPlatform",platform.name)
+            val latest=SessionCookies.webFingerprint(platform)
+            data.putExtra("webSessionChanged",latest!=null&&initialFingerprint!=null&&latest!=initialFingerprint)
+            val room=selectedRoom
+            if(room!=null){data.putExtra("platform",room.platform.name).putExtra("id",room.id);setResult(RESULT_OK,data)}else setResult(RESULT_CANCELED,data)
+        }
+        super.finish()
+    }
     private fun allowed(url:Uri):Boolean{
         val domain=when(platform){Platform.BILIBILI->"bilibili.com";Platform.HUYA->"huya.com";Platform.DOUYU->"douyu.com";Platform.DOUYIN->"douyin.com";Platform.XIAOHONGSHU->"xiaohongshu.com";else->return false}
         val host=url.host?.lowercase()?:return false
@@ -38,6 +58,7 @@ class OfficialWebActivity:Activity(){
         super.onCreate(savedInstanceState)
         platform=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()?:run{finish();return}
         if(platform==Platform.DIRECT){finish();return}
+        initialFingerprint=SessionCookies.webFingerprint(platform)
         val initial=intent.getStringExtra("url")?.takeIf{allowed(Uri.parse(it))}?:Discovery.official(platform,"")
         val root=ui.column().apply{setBackgroundColor(MobileUi.bg)}
         val brand=ui.row().apply{setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(6))}
@@ -47,9 +68,9 @@ class OfficialWebActivity:Activity(){
         title.addView(ui.gap(5));currentUrl=ui.label(Uri.parse(initial).host.orEmpty(),11f,MobileUi.muted).apply{maxLines=1};title.addView(currentUrl)
         brand.addView(title,LinearLayout.LayoutParams(0,-2,1f));root.addView(brand)
         val toolbar=ui.row().apply{setPadding(ui.dp(12),ui.dp(4),ui.dp(12),ui.dp(9))}
-        fun add(text:String,action:()->Unit){ui.addWeight(toolbar,ui.button(text,primary=text=="打开直播",compact=true,action=action))}
+        fun add(text:String,action:()->Unit):Button=ui.button(text,compact=true,action=action).also{ui.addWeight(toolbar,it)}
         add("返回"){if(web.canGoBack())web.goBack()else finish()}
-        add("打开直播"){
+        nativeOpen=add("打开直播"){
             val room=Discovery.officialRoom(platform,web.url.orEmpty())
             if(room!=null){
                 selectRoom(room)
@@ -58,11 +79,17 @@ class OfficialWebActivity:Activity(){
         add("浏览器"){web.url?.let{url->runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}}
         add("页面工具"){pageTools()}
         root.addView(toolbar)
+        nativeHint=ui.label("已识别直播间 · 一键原生播放",12f,MobileUi.accent,true).apply{
+            setPadding(ui.dp(12),ui.dp(4),ui.dp(12),ui.dp(7));visibility=android.view.View.GONE
+            setOnClickListener{Discovery.officialRoom(platform,web.url.orEmpty())?.let{selectRoom(it)}}
+        }
+        root.addView(nativeHint)
         web=WebView(this)
         web.settings.apply{
             javaScriptEnabled=true;domStorageEnabled=true;allowFileAccess=false;allowContentAccess=false
             mixedContentMode=android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically=false
+            if(Discovery.desktopSearchPage(platform,initial))userAgentString=LiveResolver.UA
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
@@ -76,7 +103,8 @@ class OfficialWebActivity:Activity(){
                 }
                 return true
             }
-            override fun onPageFinished(view:WebView,url:String){currentUrl.text=Uri.parse(url).host.orEmpty();flushCookies()}
+            override fun onPageFinished(view:WebView,url:String){updateNativeTarget(view.url?:url);flushCookies()}
+            override fun doUpdateVisitedHistory(view:WebView,url:String,isReload:Boolean){super.doUpdateVisitedHistory(view,url,isReload);updateNativeTarget(url)}
         }
         root.addView(web,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));setContentView(root);ScreenInsets.bind(this,root);web.loadUrl(initial)
     }

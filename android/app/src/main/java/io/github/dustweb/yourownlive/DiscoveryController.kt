@@ -66,6 +66,10 @@ internal class DiscoveryController(
     private lateinit var more:Button
     private lateinit var summary:TextView
     private lateinit var sectionTitle:TextView
+    private lateinit var liveOnlyButton:Button
+    private lateinit var directStrip:LinearLayout
+    private lateinit var fallbackPanel:LinearLayout
+    private var liveOnly=prefs.getBoolean("liveOnly",false)
     private lateinit var emptyPanel:LinearLayout
     private lateinit var emptyTitle:TextView
     private lateinit var emptyDetail:TextView
@@ -204,11 +208,19 @@ internal class DiscoveryController(
         header.addView(sectionTitle,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(8)})
         summary=ui.label("选择平台或搜索",11f,MobileUi.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
         header.addView(summary,LinearLayout.LayoutParams(0,-2,1f))
+        liveOnlyButton=ui.button("仅看开播",compact=true){
+            liveOnly=!liveOnly;prefs.edit().putBoolean("liveOnly",liveOnly).apply();render()
+        }.apply{visibility=View.GONE}
+        header.addView(liveOnlyButton,LinearLayout.LayoutParams(-2,dp(44)))
         refresh=ui.iconButton(R.drawable.ic_refresh,"刷新推荐",MobileUi.muted,Color.TRANSPARENT){submitSearch(force=true)}
         header.addView(refresh,LinearLayout.LayoutParams(dp(44),dp(44)))
         more=ui.button("更多",compact=true){load(append=true)}.apply{isEnabled=false;visibility=View.GONE}
         header.addView(more,LinearLayout.LayoutParams(-2,dp(44)))
         page.addView(header);page.addView(ui.gap(4))
+        directStrip=ui.row().apply{visibility=View.GONE}
+        page.addView(directStrip)
+        fallbackPanel=ui.column().apply{visibility=View.GONE}
+        page.addView(fallbackPanel)
         layout=GridLayoutManager(activity,spanCount())
         grid=RecyclerView(activity).apply{
             layoutManager=layout;adapter=this@DiscoveryController.adapter
@@ -364,36 +376,63 @@ internal class DiscoveryController(
         loading=resolvingLink||(!isLinkQuery()&&cache.pending(selected))
         sectionTitle.text=if(query.isBlank())(if(section==DiscoverySection.HOT)"热门" else section.label) else "搜索"
         val word=displayKeyword()
-        val native=if(isLinkQuery())emptyList() else DiscoverySearchPolicy.order(cache.rooms(selected),selected,word)
+        val allNative=if(isLinkQuery())emptyList() else DiscoverySearchPolicy.order(cache.rooms(selected),selected,word)
+        val showLiveOnly=query.isNotBlank()&&!isLinkQuery()
+        liveOnlyButton.visibility=if(showLiveOnly)View.VISIBLE else View.GONE
+        ui.styleButton(liveOnlyButton,liveOnly)
+        liveOnlyButton.contentDescription=if(liveOnly)"仅看开播，已开启" else "仅看开播，已关闭"
+        val native=DiscoverySearchPolicy.visible(allNative,showLiveOnly&&liveOnly)
+        directStrip.removeAllViews()
+        val candidates=if(!isLinkQuery()&&platformIndex==0)DiscoverySearchPolicy.directCandidates(query,selected)else emptyList()
+        directStrip.visibility=if(candidates.isEmpty())View.GONE else View.VISIBLE
+        if(candidates.isNotEmpty()){
+            directStrip.addView(ui.label("直达：",12f,MobileUi.muted))
+            candidates.forEach{r->ui.addWeight(directStrip,ui.button(r.platform.label,compact=true){onOpen(r)}.apply{contentDescription="直达 "+r.platform.label})}
+        }
         tiles.clear()
         directRoom?.let{tiles.add(roomTile(DiscoverRoom(it,"",""),true))}
+        val priority=ArrayList<Tile>();val moreWeb=ArrayList<Tile>()
         val direct=directRoom
-        native.filter{it.room!=direct}.take((200-tiles.size).coerceAtLeast(0)).forEach{tiles.add(roomTile(it))}
-        val nativeCount=native.size
         var errors=0
+        fallbackPanel.removeAllViews();fallbackPanel.visibility=View.GONE
         if(!isLinkQuery()){
             selected.forEach{p->
                 if(p==Platform.XIAOHONGSHU){
-                    tiles.add(Tile(p,null,if(word.isBlank())"小红书直播广场" else "小红书 · 官方搜索",if(word.isBlank())"官方网页 · 选择直播间" else "网页搜索 · 本页直播间提取",word))
+                    moreWeb.add(Tile(p,null,if(word.isBlank())"小红书直播广场" else "小红书 · 官方搜索",if(word.isBlank())"官方网页 · 选择直播间" else "网页搜索 · 本页直播间提取",word))
                 }else{
-                    val state=cache.page(p)
-                    val failure=state.failure
+                    val state=cache.page(p);val failure=state.failure
                     if(failure!=null)errors++
-                    if(state.attempted&&(failure!=null||word.isNotBlank()&&(state.rooms.isEmpty()||p in setOf(Platform.BILIBILI,Platform.DOUYIN)))){
-                        tiles.add(Tile(p,null,p.label+" · "+if(word.isBlank())"官方直播" else "官方搜索",failure?.let{it+" · 网页查找"}?:if(state.rooms.isEmpty())"原生搜索暂无结果 · 网页查找" else "更多结果 · 官方网页",word))
+                    val unavailable=state.attempted&&(failure!=null||state.rooms.isEmpty())
+                    if(unavailable&&selected.size==1){
+                        fallbackPanel.visibility=View.VISIBLE
+                        fallbackPanel.addView(ui.label(failure?: "原生搜索暂无结果",12f,if(failure!=null)MobileUi.amber else MobileUi.muted).apply{maxLines=3})
+                        val actions=ui.row()
+                        ui.addWeight(actions,ui.button("重新尝试",compact=true){retryPlatform(p)})
+                        ui.addWeight(actions,ui.button("官方网页搜索",primary=true,compact=true){onOfficial(p,word)})
+                        fallbackPanel.addView(actions);fallbackPanel.addView(ui.gap(4))
+                    }else if(unavailable){
+                        priority.add(Tile(p,null,p.label+" · "+if(word.isBlank())"官方直播" else "官方搜索",failure?.let{it+" · 网页查找"}?:"原生搜索暂无结果 · 网页查找",word))
+                    }else if(state.attempted&&word.isNotBlank()&&p in setOf(Platform.BILIBILI,Platform.DOUYIN)){
+                        moreWeb.add(Tile(p,null,p.label+" · 官方搜索","更多结果 · 官方网页",word))
                     }
                 }
             }
         }
+        tiles.addAll(priority)
+        native.filter{it.room!=direct}.take((200-tiles.size).coerceAtLeast(0)).forEach{tiles.add(roomTile(it))}
+        tiles.addAll(moreWeb)
+        val nativeCount=native.size
         chips.forEachIndexed{i,chip->
             val p=platforms.getOrNull(i-1)
             val count=if(isLinkQuery())null else if(p==null){
                 if(platforms.any{cache.count(it)!=null})platforms.sumOf{cache.count(it)?:0}else null
             }else cache.count(p)
             val title=p?.label?:"全部平台"
-            chip.text=if(count==null)title else "$title $count"
+            val failed=!isLinkQuery()&&(if(p==null)platforms.any{cache.page(it).failure!=null}else cache.page(p).failure!=null)
+            chip.text=when{failed->"$title !";count==null->title;else->"$title $count"}
+            chip.contentDescription=if(failed)"$title，接口异常" else title
         }
-        hasMore=!isLinkQuery()&&nativeCount<200&&cache.more(selected)
+        hasMore=!isLinkQuery()&&allNative.size<200&&cache.more(selected)
         controls()
         emptyPanel.visibility=View.GONE
         if(tiles.isEmpty()&&loading)adapter.submitList(List(6){i->Tile(Platform.DIRECT,null," "," ",placeholder=i)})
@@ -402,18 +441,30 @@ internal class DiscoveryController(
             resolvingLink->"正在解析直播分享链接…"
             isLinkQuery()->if(directRoom!=null)"已识别具体直播间" else linkError.orEmpty()
             loading->"已加载 $nativeCount 个 · 查询中…"
-            else->"已加载 $nativeCount 个直播间"+if(errors>0)" · $errors 个接口暂不可用" else ""
+            else->(if(showLiveOnly&&liveOnly)"开播 $nativeCount / ${allNative.size}" else "已加载 $nativeCount 个直播间")+if(errors>0)" · $errors 个接口暂不可用" else ""
         }
-        if(tiles.isEmpty()&&!loading)showEmpty(if(isLinkQuery())"无法识别直播间" else if(errors>0)"暂时无法获取直播" else "暂未找到直播间",linkError?:if(errors>0)"可刷新重试，或使用官方网页" else "试试其他平台或关键词")
+        if(tiles.isEmpty()&&!loading&&fallbackPanel.visibility!=View.VISIBLE)showEmpty(if(isLinkQuery())"无法识别直播间" else if(errors>0)"暂时无法获取直播" else "暂未找到直播间",linkError?:if(errors>0)"可刷新重试，或使用官方网页" else "试试其他平台或关键词")
     }
-    private fun load(append:Boolean=false){
+    private fun retryPlatform(platform:Platform){
+        if(closed||!active||isLinkQuery()||cache.page(platform).pending)return
+        cache.resetPlatform(platform,retain=true);load(only=listOf(platform))
+    }
+    fun officialReturned(platform:Platform,sessionChanged:Boolean){
+        if(closed||isLinkQuery()||platform==Platform.XIAOHONGSHU||platform==Platform.DIRECT)return
+        val state=cache.page(platform)
+        if(state.failure==null&&!(sessionChanged&&state.attempted))return
+        if(state.pending)return
+        cache.resetPlatform(platform,retain=true)
+        if(active&&platform in selected)load(only=listOf(platform))
+    }
+    private fun load(append:Boolean=false,only:List<Platform> = selected){
         if(closed||!active||isLinkQuery())return
         if(append&&(loading||!hasMore))return
-        val requests=cache.request(selected,append)
+        val requests=cache.request(only,append)
         render()
         val ticket=generation;val category=section;val userQuery=query
         requests.forEach{(p,target)->
-            tasks.add(NetworkScope.submit(worker,timeoutMillis=35_000){
+            tasks.add(NetworkScope.submit(worker,timeoutMillis=50_000){
                 val result=runCatching{if(userQuery.isBlank())Discovery.loadSection(p,category,target)else Discovery.load(p,userQuery,target)}
                 activity.runOnUiThread{
                     if(ticket!=generation||!active||closed||activity.isDestroyed)return@runOnUiThread

@@ -179,6 +179,14 @@ object Discovery {
         return DiscoverySearchPolicy.merge(array(liveDocs).mapNotNull{from(it,true)}+array(anchorDocs).mapNotNull{from(it,false)}).sortedByDescending{it.live}.take(50)
     }
     internal fun officialRoom(platform:Platform,url:String):Room?=RoomInput.officialRoom(url,platform)
+    internal fun desktopSearchPage(platform:Platform,url:String):Boolean=runCatching{
+        val u=url.toHttpUrl()
+        u.isHttps&&u.port==443&&u.username.isEmpty()&&u.password.isEmpty()&&when(platform){
+            Platform.BILIBILI->u.host=="search.bilibili.com"&&u.encodedPath.startsWith("/live")
+            Platform.DOUYIN->u.host=="www.douyin.com"&&u.encodedPath.startsWith("/search/")
+            else->false
+        }
+    }.getOrDefault(false)
     internal fun failureHint(e:Throwable):String=when(e){
         is DiscoveryFailure->e.hint
         is java.net.SocketTimeoutException,is java.io.InterruptedIOException->"平台请求超时"

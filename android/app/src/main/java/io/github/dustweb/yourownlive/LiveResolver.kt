@@ -76,8 +76,10 @@ object LiveResolver {
         val url="https://api.bilibili.com/x/web-interface/nav"
         val nav=if(discovery){
             val response=discoveryJson(url,ref)
-            Discovery.requireBiliCode(response)
-            response.optJSONObject("data")?.optJSONObject("wbi_img")
+            val key=response.optJSONObject("data")?.optJSONObject("wbi_img")
+            // The anonymous nav response may have code -101 yet a valid public WBI key.
+            if(response.optInt("code") in setOf(-412,-352)||key==null)Discovery.requireBiliCode(response)
+            key
         }else runCatching{json(url,ref).optJSONObject("data")?.optJSONObject("wbi_img")}.getOrNull()
         listOf("img_url","sub_url").joinToString(""){nav?.optString(it)?.substringAfterLast('/')?.substringBefore('.')?:""}
     }
