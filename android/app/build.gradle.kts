@@ -2,10 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
-val smokeType = providers.gradleProperty("smokeBuildType").orElse("debug").get()
-require(smokeType in setOf("debug", "release"))
 android {
-    testBuildType = smokeType
     namespace = "io.github.dustweb.yourownlive"
     compileSdk = 35
     defaultConfig {
@@ -22,9 +19,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
-        if (smokeType == "release") {
-            getByName("release").signingConfig = signingConfigs.getByName("debug")
-        }
         create("minified") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
@@ -49,7 +43,6 @@ dependencies {
     implementation("org.brotli:dec:0.1.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
-    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.28.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     testImplementation("junit:junit:4.13.2")

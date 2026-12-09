@@ -86,3 +86,6 @@ The independent Android 15 emulator smoke workflow runs on ordinary and minified
 
 ### 发版前运行验证修复
 普通 APK 的 AndroidX Instrumentation 已通过。此前 R8 版测试 APK 逐步暴露 Error Prone 编译期类型和 AndroidJUnitRunner 启动时 androidx.tracing.Trace 缺失；后者发生在测试框架初始化，而非应用页面或直播解析。为避免 AGP 的被测应用依赖剥离与 R8 优化继续相互影响，R8 冒烟改用独立纯系统 Instrumentation APK。CI 安装默认配置构建的原样 R8 APK，仅替换为同一临时测试签名，仍要求完整导航/主题/生命周期及 Rhino/Media3 检查通过。普通版保留已验证的 AndroidX 测试；正式 R8 规则及固定发布签名配置不变。
+
+### 独立运行验证流水线收口
+上一轮应用构建及签名通过，但普通 AndroidX 测试依赖下载被 Maven Central HTTP 429 限流，独立 R8 测试器也在构建成功后的签名准备脚本退出。改为一次构建普通/R8 原始 APK 与独立系统测试 APK，读取 AGP output-metadata.json，显式生成一次性 PKCS12 测试密钥并校验全部三个证书；分别在两个独立 Android 15 模拟器安装验证。不使用发布密钥、不依赖 AndroidX 测试库下载、不重复编译两套目标。未删除运行验收项目；两个变体都要求完整成功标记。新增签名准备阶段错误行号和 APK 路径诊断。

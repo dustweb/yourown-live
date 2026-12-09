@@ -23,7 +23,7 @@ import java.util.Locale;
  * Independent in-process runtime test, built as its own APK with no
  * dependencies on the tested project's classpath. In particular, there
  * is no AndroidJUnitRunner, androidx.tracing, or AGP tested-app dependency
- * stripping. The target APK is the actual unmodified R8 candidate, signed
+ * stripping. The target is either original ordinary or R8 APK, signed
  * only with a temporary emulator test key.
  */
 public final class PlatformSmokeRunner extends Instrumentation {
@@ -53,8 +53,10 @@ public final class PlatformSmokeRunner extends Instrumentation {
             launcher = component.flattenToShortString();
             automation = getUiAutomation();
             check(automation != null, "UiAutomation unavailable");
+            progress("runtime reflection");
             runtimeReflection();
             pass("rhinoAndMedia3ReflectionOnDevice");
+            progress("launch and navigation");
             navigationThemeAndLifecycle();
             pass("navigationThemeAndLifecycle");
             report.append("PLATFORM_SMOKE_OK\n");
@@ -68,6 +70,12 @@ public final class PlatformSmokeRunner extends Instrumentation {
             output.putString("stream", "\n" + report);
             finish(code, output);
         }
+    }
+
+    private void progress(String name) {
+        Bundle status = new Bundle();
+        status.putString("stream", "\nSTEP " + name + "\n");
+        sendStatus(0, status);
     }
 
     private void pass(String name) {
@@ -189,12 +197,16 @@ public final class PlatformSmokeRunner extends Instrumentation {
         click("添加直播间", true); text("粘贴");
         click("关闭", true); gone("粘贴");
         tab("设置"); text("主题");
+        progress("light theme");
         theme("浅色", "LIGHT");
+        progress("system theme");
         theme("跟随系统", "SYSTEM");
+        progress("dark theme");
         theme("深色", "DARK");
         shell("input keyevent KEYCODE_BACK");
         text("发现直播");
         tab("收藏"); text("关注的直播间");
+        progress("background and foreground");
         shell("input keyevent KEYCODE_HOME");
         gone("关注的直播间");
         // Return via the real launcher path; do not clear the saved Activity.

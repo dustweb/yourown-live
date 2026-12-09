@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 variant="${VARIANT:?missing variant}"
-case "$variant" in release|minified) ;; *) exit 2 ;; esac
+case "$variant" in release|minified) ;; *) echo "::error::Invalid variant $variant"; exit 2 ;; esac
 mkdir -p smoke-results
 collect() {
     adb logcat -d -s AndroidRuntime:E TestRunner:I TestRunner:W > smoke-results/runtime.log 2>&1 || true
@@ -13,31 +13,23 @@ collect() {
     adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
 }
 trap collect EXIT
-if [[ "$variant" == minified ]]; then
-    apk="android/app/build/outputs/apk/minified/app-minified-smoke.apk"
-    tests="android/runtime-smoke/build/outputs/apk/debug/runtime-smoke-debug.apk"
-    runner="io.github.dustweb.yourownlive.smoke/.PlatformSmokeRunner"
-else
-    apk="android/app/build/outputs/apk/release/app-release.apk"
-    tests="android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk"
-    runner="io.github.dustweb.yourownlive.test/androidx.test.runner.AndroidJUnitRunner"
-fi
-test -f "$apk"
-test -f "$tests"
+(cd smoke-apks && sha256sum -c SHA256SUMS.txt)
+apk="smoke-apks/$variant.apk"
+tests="smoke-apks/runtime-smoke.apk"
+echo "Installing $variant and independent runtime test"
 adb install "$apk"
 adb install "$tests"
+adb shell pm list instrumentation | tee smoke-results/runner.txt
+grep -Fq 'io.github.dustweb.yourownlive.smoke' smoke-results/runner.txt
 adb shell svc wifi disable
 adb shell svc data disable
 adb shell input keyevent 82
 adb shell wm dismiss-keyguard || true
 adb logcat -c
-adb shell am instrument -w -r "$runner" | tee smoke-results/instrumentation.txt
+adb shell am instrument -w -r io.github.dustweb.yourownlive.smoke/.PlatformSmokeRunner | tee smoke-results/instrumentation.txt
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=|PLATFORM_SMOKE_FAILED' smoke-results/instrumentation.txt; then exit 1; fi
-if [[ "$variant" == minified ]]; then
-    grep -Fq 'PASS rhinoAndMedia3ReflectionOnDevice' smoke-results/instrumentation.txt
-    grep -Fq 'PASS navigationThemeAndLifecycle' smoke-results/instrumentation.txt
-    grep -Fq 'PLATFORM_SMOKE_OK' smoke-results/instrumentation.txt
-    grep -Fq 'INSTRUMENTATION_CODE: -1' smoke-results/instrumentation.txt
-else
-    grep -Eq 'OK \(2 tests\)' smoke-results/instrumentation.txt
-fi
+grep -Fq 'PASS rhinoAndMedia3ReflectionOnDevice' smoke-results/instrumentation.txt
+grep -Fq 'PASS navigationThemeAndLifecycle' smoke-results/instrumentation.txt
+grep -Fq 'PLATFORM_SMOKE_OK' smoke-results/instrumentation.txt
+grep -Fq 'INSTRUMENTATION_CODE: -1' smoke-results/instrumentation.txt
+echo "$variant: all independent runtime smoke checks passed"

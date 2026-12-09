@@ -12,13 +12,9 @@ concurrency:
   group: android-runtime-smoke-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  smoke:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [release, minified]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,22 +26,42 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run JVM regression tests
-        if: matrix.variant == 'release'
-        run: gradle -p android --no-daemon :app:testDebugUnitTest
+      - name: Verify SDK packages
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - name: Run JVM tests and build both production targets and the independent test APK
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:assembleMinified :runtime-smoke:assembleRelease
+      - name: Sign exact build outputs with one disposable test certificate
+        run: bash android/ci/sign-smoke-target.sh
+      - name: Upload emulator-only APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-inputs
+          path: smoke-apks/
+          if-no-files-found: error
+          retention-days: 3
+  smoke:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, minified]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-smoke-inputs
+          path: smoke-apks
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build ordinary APK and AndroidX instrumentation
-        if: matrix.variant == 'release'
-        run: gradle -p android --no-daemon -PsmokeBuildType=release :app:assembleRelease :app:assembleReleaseAndroidTest
-      - name: Build untouched R8 candidate and independent system test APK
-        if: matrix.variant == 'minified'
-        run: |
-          gradle -p android --no-daemon :app:assembleMinified :runtime-smoke:assembleDebug
-          bash android/ci/sign-smoke-target.sh
       - name: Android 15 offline device smoke
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         env:
