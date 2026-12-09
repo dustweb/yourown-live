@@ -4,9 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import android.app.AlertDialog
-import android.app.Dialog
 import android.content.ClipboardManager
-import android.graphics.drawable.ColorDrawable
 import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -16,9 +14,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.util.Rational
 import android.content.Intent
-import android.provider.Settings
-import androidx.core.content.FileProvider
-import java.io.File
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
@@ -30,9 +25,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.MotionEvent
-import android.view.GestureDetector
-import android.view.inputmethod.InputMethodManager
 import android.graphics.Color
 import android.text.TextUtils
 import android.content.res.ColorStateList
@@ -44,8 +36,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.AspectRatioFrameLayout
-import java.util.concurrent.Future
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class MainActivity:ComponentActivity(){
@@ -56,8 +46,9 @@ class MainActivity:ComponentActivity(){
     private var selectedTab=1
     private lateinit var backCallback:OnBackPressedCallback
     private val roomEntry:RoomEntryCoordinator by lazy{RoomEntryCoordinator(this,ui,workers.playback,{current},{wide},{rotate()},{open(it)},{favoriteRoom(it);selectTab(2)},{browserRoom(it)},{status.text=it})}
-    private lateinit var recentSection:LinearLayout
-    private var recentRooms:List<RecentRoom> = emptyList()
+    private val recentController:RecentRoomsController by lazy{RecentRoomsController(this,ui,{wide||isInPictureInPictureMode},{open(it)},{status.text=it},{refreshSplitEmpty()},{syncRoomShortcuts()})}
+    private val recentSection get()=recentController.recentSection
+    private val recentRooms get()=recentController.recentRooms
     private lateinit var favoriteAction:Button
     private val hideNotice=Runnable{if(::notice.isInitialized){
         notice.animate().cancel();notice.animate().alpha(0f).setDuration(150L).withEndAction{notice.visibility=View.GONE}.start()
@@ -74,8 +65,6 @@ class MainActivity:ComponentActivity(){
     private lateinit var watchScroll:ScrollView
     private lateinit var discoveryPage:LinearLayout
     private lateinit var settingsPage:ScrollView
-    private var settingsController:SettingsController?=null
-    private var loginRefreshTask:Future<*>?=null
     private lateinit var favoritesController:FavoritesController
     private lateinit var playerInfo:LinearLayout
     private lateinit var playerTitle:TextView
@@ -95,7 +84,7 @@ class MainActivity:ComponentActivity(){
         ChatController(this,ui,{current},{activityStarted},{selectedTab==0},{wide},
             {::playback.isInitialized&&playback.shouldRestore()},{ensureWatchPage()},
             {refreshSplitEmpty()},{on->playerOverlay.setChatEnabled(on)},
-            {settingsController?.refresh()},{message->status.text=message})
+            {appSettings.refresh()},{message->status.text=message})
     }
     private val chatEnabled get()=chatController.chatEnabled
     private var chatResumeRoom:Room?
@@ -135,7 +124,7 @@ class MainActivity:ComponentActivity(){
         PlayerOverlayController(this,ui,{player},{result},{current},{index},{wide},{voiceOnly},
             {selectedTab==0},{chatEnabled},{favoritesController.contains(it)},{toggleFavorite(it)},
             {if(wide)rotate()else selectTab(1)},{rotate()},{chatController.toggleChat()},{choose()},
-            {sleepTimerMenu()},{player?.isPlaying==true&&playback.firstFrameMs!=null&&player?.videoFormat!=null&&!voiceOnly&&!isInPictureInPictureMode&&selectedTab==0},{if(::playback.isInitialized)playback.technicalInfo()else null},{settingsController?.refresh()},{showNotice(it)})
+            {sleepTimerMenu()},{player?.isPlaying==true&&playback.firstFrameMs!=null&&player?.videoFormat!=null&&!voiceOnly&&!isInPictureInPictureMode&&selectedTab==0},{if(::playback.isInitialized)playback.technicalInfo()else null},{appSettings.refresh()},{showNotice(it)})
     }
     private val aspectMode get()=playerOverlay.aspectMode
     private val playerVolume get()=playerOverlay.playerVolume
@@ -158,17 +147,19 @@ class MainActivity:ComponentActivity(){
     private val officialResult=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){outcome->
         SessionCookies.invalidateLocalLogins()
         if(SessionCookies.enabled)LiveResolver.clearSessionCookies()
-        refreshLoginStatus(true)
+        appSettings.refreshLoginStatus(true)
         if(outcome.resultCode==Activity.RESULT_OK){
             val data=outcome.data
             if(data!=null)runCatching{RoomInput.parse(data.getStringExtra("id").orEmpty(),Platform.valueOf(data.getStringExtra("platform").orEmpty()))}.onSuccess{open(it)}
         }
     }
     private val updates=UpdateDialogCoordinator(this,ui,workers.io){status.text=it}
-    private val reminderPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
-        if(allowed)enableReminders()else status.text="未授权通知，开播提醒未启用"
-        settingsController?.refresh()
-    }
+    private val appSettings:AppSettingsCoordinator=AppSettingsCoordinator(this,ui,workers,{settingsPage},{playback},{chatController},{playerOverlay},
+        AppSettingsCoordinator.Actions(
+            {updates.check()},{updates.releases()},{roomEntry.dismiss()},{sleepTimerMenu()},{audioMenu()},{openDual()},
+            {voiceOnly},{toggleVoice()},{voiceDetection},{voiceDetectionMenu()},{officialMenu()},{p,q->openOfficial(p,q)},
+            {backups.show()},{webDavController.show()},{recentController.showRecentRooms()},{showHistory()},{diagnostics()},{copyDiagnostics()},{showNotice(it)}
+        ),{status.text=it})
     private fun dp(n:Int)=ui.dp(n)
     private fun label(s:String,size:Float=14f)=ui.label(s,size).apply{setPadding(dp(3),dp(4),dp(3),dp(4))}
     private fun button(s:String,f:()->Unit)=ui.button(s,compact=true,action=f)
@@ -199,7 +190,7 @@ class MainActivity:ComponentActivity(){
         pages.addView(watchScroll,FrameLayout.LayoutParams(-1,-1))
         lower=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
         pages.addView(lower,FrameLayout.LayoutParams(-1,-1))
-        favoritesController=FavoritesController(this,getPreferences(MODE_PRIVATE),lower,ui,workers.storage,{status.text=it},{discoveryController?.favoritesChanged();updateFavoriteAction();syncRoomShortcuts()},{open(it)},{selectTab(1)},{backups.show()},{showRecentRooms()},{showHistory()})
+        favoritesController=FavoritesController(this,getPreferences(MODE_PRIVATE),lower,ui,workers.storage,{status.text=it},{discoveryController?.favoritesChanged();updateFavoriteAction();syncRoomShortcuts()},{open(it)},{selectTab(1)},{backups.show()},{recentController.showRecentRooms()},{showHistory()})
         discoveryPage=column().apply{setPadding(dp(14),dp(8),dp(14),dp(10));visibility=View.GONE}
         pages.addView(discoveryPage,FrameLayout.LayoutParams(-1,-1))
         settingsPage=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;visibility=View.GONE}
@@ -236,13 +227,13 @@ class MainActivity:ComponentActivity(){
         explicitFullscreen=savedInstanceState?.getBoolean("fullscreen",false)==true
         wide=explicitFullscreen||autoFullscreen(resources.configuration)
         ScreenInsets.bind(this,shell){wide||isInPictureInPictureMode}
-        recentRooms=RecentRooms.decode(getPreferences(MODE_PRIVATE).getString("recentRooms","[]").orEmpty())
-        favoritesController.load();renderRecent();syncRoomShortcuts();LiveReminders.sync(this)
+        recentController.load()
+        favoritesController.load();recentController.renderRecent();syncRoomShortcuts();LiveReminders.sync(this)
         status.addTextChangedListener(object:TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
                 if(!roomEntry.feedback(s)&&(selectedTab!=0||wide)&&!isInPictureInPictureMode&&!s.isNullOrBlank())showNotice(s.toString())
-                refreshMini();settingsController?.refresh()
+                refreshMini();appSettings.refresh()
             }
             override fun afterTextChanged(s:Editable?){}
         })
@@ -281,7 +272,7 @@ class MainActivity:ComponentActivity(){
     private fun autoFullscreen(config:Configuration)=config.orientation==Configuration.ORIENTATION_LANDSCAPE&&!LayoutPolicy.wideDevice(config.screenWidthDp,config.screenHeightDp,config.smallestScreenWidthDp)
     private fun ensureWatchPage(){
         if(::playerFrame.isInitialized)return
-        buildWatchPage();renderRecent()
+        buildWatchPage();recentController.renderRecent()
     }
     private fun buildWatchPage(){
         playerFrame=FrameLayout(this).apply{setBackgroundColor(Color.BLACK);clipChildren=true}
@@ -333,7 +324,7 @@ class MainActivity:ComponentActivity(){
         playerInfo.addView(extraControls)
         watchPage.addView(playerInfo);watchPage.addView(ui.gap(10).also{watchSpacing.add(it)})
         watchPage.addView(chatController.buildCard())
-        recentSection=column();watchPage.addView(recentSection)
+        watchPage.addView(recentController.createSection())
     }
     private fun portraitVideoHeight():Int{
         val available=(resources.displayMetrics.widthPixels-dp(28)).coerceAtLeast(dp(200))
@@ -393,13 +384,13 @@ class MainActivity:ComponentActivity(){
             showNotice(if(values[i]==0)"已取消定时关闭" else "将在 "+values[i]+" 分钟后停止播放与后台音频")
         }
     }
-    private fun updateTimerUi(){playerOverlay.updateTimerUi();settingsController?.refresh()}
+    private fun updateTimerUi(){playerOverlay.updateTimerUi();appSettings.refresh()}
     private fun playerMore(){
         fun a(name:String,icon:Int,action:()->Unit)=MobileUi.SheetAction(name,icon,action)
         ui.actionSheet("更多播放操作",listOf(
             a("打开直播",R.drawable.ic_add){roomEntry.show()},
             a("重新拉流",R.drawable.ic_refresh){reconnectCurrent()},
-            a("解码兼容模式",R.drawable.ic_quality){decoderMenu()},
+            a("解码兼容模式",R.drawable.ic_quality){appSettings.decoderMenu()},
             a(if(wide)"退出全屏" else "全屏",R.drawable.ic_expand){rotate()},
             a("画中画",R.drawable.ic_nav_live){enterPip()},
             a("分享",R.drawable.ic_link){shareRoom()},
@@ -438,98 +429,6 @@ class MainActivity:ComponentActivity(){
     private fun syncRoomShortcuts(){
         if(::favoritesController.isInitialized)RoomShortcuts.sync(this,favoritesController.snapshot(),recentRooms)
     }
-    private fun rememberRoom(room:Room,title:String){
-        val next=RecentRooms.push(recentRooms,room,title)
-        if(next!=recentRooms){
-            recentRooms=next
-            getPreferences(MODE_PRIVATE).edit().putString("recentRooms",RecentRooms.encode(next)).apply()
-            renderRecent();syncRoomShortcuts()
-        }
-    }
-    private fun renderRecent(){
-        if(!::recentSection.isInitialized)return
-        recentSection.removeAllViews()
-        if(recentRooms.isEmpty()){recentSection.visibility=View.GONE;refreshSplitEmpty();return}
-        val h=row()
-        h.addView(ui.label("继续观看",17f,MobileUi.text,true),LinearLayout.LayoutParams(0,-2,1f))
-        h.addView(ui.button("观看记录",compact=true){showRecentRooms()})
-        recentSection.addView(h);recentSection.addView(ui.gap(8))
-        recentRooms.take(3).forEach{recent->
-            val card=row().apply{background=ui.ripple(MobileUi.surface,14);setPadding(dp(11),dp(10),dp(10),dp(10))}
-            card.addView(ui.platformMark(recent.room.platform),LinearLayout.LayoutParams(dp(42),dp(42)))
-            val texts=column().apply{setPadding(dp(12),0,dp(8),0)}
-            texts.addView(ui.label(recent.title.ifBlank{recent.room.id},14f,MobileUi.text,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END})
-            texts.addView(ui.gap(6));texts.addView(ui.label(recent.room.platform.label+" · "+recent.room.id,11f,MobileUi.muted).apply{maxLines=1})
-            card.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
-            card.addView(ui.icon(R.drawable.ic_play,MobileUi.accent),LinearLayout.LayoutParams(dp(22),dp(22)))
-            card.setOnClickListener{open(recent.room)};card.isFocusable=true
-            recentSection.addView(card);recentSection.addView(ui.gap(7))
-        }
-        recentSection.visibility=if(wide||isInPictureInPictureMode)View.GONE else View.VISIBLE;refreshSplitEmpty()
-    }
-    private fun showRecentRooms(){
-        if(recentRooms.isEmpty()){status.text="暂无观看记录";return}
-        val snapshot=recentRooms.toList()
-        ui.chooseSheet("最近观看",snapshot.map{it.title.ifBlank{it.room.id}}+"清空观看记录",details=snapshot.map{it.room.platform.label+" · "+it.room.id}+"仅清除最近房间，不影响收藏和时长统计"){i->
-            if(i<snapshot.size)open(snapshot[i].room)
-            else AlertDialog.Builder(this).setTitle("清空最近观看？").setPositiveButton("清空"){_,_->recentRooms=emptyList();getPreferences(MODE_PRIVATE).edit().remove("recentRooms").apply();renderRecent();syncRoomShortcuts()}.setNegativeButton("取消",null).show()
-        }
-    }
-    private fun showSettings(){
-        if(settingsController==null){
-            val controller=SettingsController(settingsPage,ui,packageManager.getPackageInfo(packageName,0).versionName.orEmpty(),{updates.check()},{updates.releases()})
-            settingsController=controller
-            fun entry(title:String,desc:String,summary:(()->String)?=null,action:()->Unit)=SettingsController.Entry(title,desc,summary,action)
-            controller.group("外观",listOf(entry("主题","跟随系统、深色、浅色",{ThemeSettings.mode(this).label}){themeMenu()}))
-            controller.group("观看体验",listOf(
-                entry("弹幕设置","字号、速度、密度、区域、关键词及安全正则",{danmakuOptions.fontSp.toString()+"sp"}){chatController.danmakuSettings()},
-                entry("高清解码","H.265 HLS / FLV 实验兼容",{
-                    if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
-                }){codecMenu()},
-                entry("播放缓冲","低延迟、均衡、稳定",{bufferProfile.label}){bufferMenu()},
-                entry("默认画质","最高、高清优先、省流优先",{playback.qualityPreference.label}){qualityMenu()},
-                entry("移动网络保护","计费网络自动省流或播放前确认",{playback.cellularGuard.label}){cellularGuardMenu()},
-                entry("解码兼容模式","默认硬解优先 / 优先软件解码",{playback.decoderMode.label}){decoderMenu()},
-                entry("定时关闭","到期停止播放器与后台音频",{SleepTimer.label()}){sleepTimerMenu()},
-                entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){playerOverlay.cycleAspectMode()},
-                entry("后台听直播","锁屏及通知栏音频控制",{if(AudioService.active)"运行中" else "关闭"}){audioMenu()},
-                entry("双屏观看","同时播放两个直播间"){openDual()},
-                entry("语音模式","关闭视频解码，保留声音",{if(voiceOnly)"已开启" else "关闭"}){toggleVoice()},
-                entry("启动页面","发现、收藏或播放器",{listOf("播放器","发现页","收藏页")[getPreferences(MODE_PRIVATE).getInt("startTab",1).coerceIn(0,2)]}){startupMenu()},
-                entry("小红书语音房识别","识别暗色占位画面并提示",{listOf("关闭","提示","自动")[voiceDetection.coerceIn(0,2)]}){voiceDetectionMenu()}
-            ),listOf(SettingsController.Toggle("滚动弹幕","在视频上显示接收到的聊天消息",{danmakuOptions.scrolling}){on->
-                chatController.setScrolling(on)
-                status.text=if(on)"滚动弹幕已开启" else "滚动弹幕已关闭"
-            },SettingsController.Toggle("显示播放技术信息（极客浮层）","分辨率、帧率、编码、协议及首帧耗时",{playerOverlay.geekEnabled}){on->playerOverlay.setGeekEnabled(on)}))
-            controller.group("账号与收藏",listOf(
-                entry("平台账号","本地网页凭据检测，不代表服务端认证",{SessionCookies.cachedLocalCount()?.let{"$it 个平台"}?:"待检测"}){loginMenu()},
-                entry("官方平台网页","直接进入各平台直播入口"){officialMenu()},
-                entry("开播提醒","约30分钟轮询 · 夜间免打扰 / 非计费网络",{if(LiveReminders.enabled(this))"已开启" else "关闭"}){reminderMenu()},
-                entry("收藏备份","JSON 导入导出，保留备注与分组"){backups.show()},
-                entry("WebDAV 同步","HTTPS 手动同步收藏与弹幕屏蔽规则"){webDavController.show()},
-                entry("最近观看","重新打开最近浏览的直播间"){showRecentRooms()},
-                entry("观看统计","查看累计观看时长"){showHistory()}
-            ))
-            controller.group("支持与诊断",listOf(entry("播放诊断","查看解码、线路与最近错误"){diagnostics()},entry("复制排障诊断信息","仅复制脱敏技术字段，不读取地址、登录或同步凭据"){copyDiagnostics()}))
-        }
-        settingsController?.refresh()
-        refreshLoginStatus(false)
-    }
-    private fun themeMenu(){
-        val modes=ThemeMode.entries
-        ui.chooseSheet("应用主题",modes.map{it.label},ThemeSettings.mode(this).ordinal){i->
-            if(modes[i]!=ThemeSettings.mode(this)){
-                ThemeSettings.save(this,modes[i]);roomEntry.dismiss();ui.dismissSheet();recreate()
-            }
-        }
-    }
-    private fun refreshLoginStatus(force:Boolean,after:(()->Unit)?=null){
-        loginRefreshTask?.cancel(true)
-        loginRefreshTask=workers.io.submit{
-            runCatching{SessionCookies.refreshLocalLogins(force)}
-            runOnUiThread{if(!isDestroyed&&!isFinishing){settingsController?.refresh();after?.invoke()}}
-        }
-    }
     private fun reconnectCurrent(){
         val room=current
         if(room==null){roomEntry.show();return}
@@ -537,20 +436,6 @@ class MainActivity:ComponentActivity(){
         selectTab(0);ensureWatchPage()
         playback.reconnect()
         showNotice(if(room.platform==Platform.DIRECT)"正在重新连接原直链" else "正在重新获取直播线路")
-    }
-    private fun qualityMenu(){
-        val options=QualityPreference.entries
-        ui.chooseSheet("默认画质",options.map{it.label},playback.qualityPreference.ordinal,
-            listOf("优先最高可用画质","优先高清档","优先最低可用画质，实际流量由平台决定")){i->
-            playback.setQuality(options[i]);settingsController?.refresh()
-        }
-    }
-    private fun cellularGuardMenu(){
-        val options=CellularGuardMode.entries
-        ui.chooseSheet("移动网络保护",options.map{it.label},playback.cellularGuard.ordinal,
-            listOf("按默认画质播放","计费网络优先省流","计费网络播放前确认，本次会话不重复提示")){i->
-            playback.setCellularGuard(options[i]);settingsController?.refresh()
-        }
     }
     private fun confirmMetered(answer:(Boolean)->Unit){
         if(isFinishing||isDestroyed||isInPictureInPictureMode){answer(false);return}
@@ -564,18 +449,6 @@ class MainActivity:ComponentActivity(){
         dialog.setOnDismissListener{if(meteredPrompt===dialog)meteredPrompt=null;if(!agreed)answer(false)}
         dialog.show()
     }
-    private fun decoderMenu(){
-        val modes=DecoderMode.entries
-        ui.chooseSheet("解码兼容模式",modes.map{it.label},playback.decoderMode.ordinal,
-            listOf("沿用 Media3 默认兼容解码顺序","优先设备已安装的软件解码器，保留硬解回退；耗电可能增加")){i->
-            val mode=modes[i]
-            if(mode!=playback.decoderMode){
-                playback.changeDecoderMode(mode,playback.shouldRestore()&&!AudioService.active)
-                settingsController?.refresh()
-                showNotice("解码："+mode.label)
-            }
-        }
-    }
     private fun offerDecoderRetry(room:Room,mode:DecoderMode){
         if(!activityStarted||isDestroyed||isFinishing||isInPictureInPictureMode||selectedTab!=0||decoderPrompt!=null){
             status.text="连续解码异常，可在播放菜单切换兼容模式"
@@ -585,23 +458,11 @@ class MainActivity:ComponentActivity(){
         val dialog=AlertDialog.Builder(this).setTitle("解码兼容提示")
             .setMessage("连续出现解码异常，是否切换至“"+alternate.label+"”并重新获取线路？软件解码是否可用取决于设备及视频格式。")
             .setPositiveButton("切换并重试"){_,_->
-                if(current==room&&playback.decoderMode==mode){playback.changeDecoderMode(alternate,true);settingsController?.refresh()}
+                if(current==room&&playback.decoderMode==mode){playback.changeDecoderMode(alternate,true);appSettings.refresh()}
             }.setNegativeButton("保留当前模式",null).create()
         decoderPrompt=dialog
         dialog.setOnDismissListener{if(decoderPrompt===dialog)decoderPrompt=null}
         dialog.show()
-    }
-    private fun bufferMenu(){
-        val profiles=BufferProfile.entries
-        ui.chooseSheet("播放缓冲策略",profiles.map{it.label},bufferProfile.ordinal,profiles.map{"起播 "+(it.startMs/1000f)+" 秒 · 最大缓冲 "+(it.maxMs/1000)+" 秒"}){i->
-                bufferProfile=profiles[i]
-                status.text="已选择 "+bufferProfile.label+"，下次进入或切换线路时生效";settingsController?.refresh()
-            }
-    }
-    private fun startupMenu(){
-        val choices=arrayOf("播放器","直播发现","我的收藏")
-        val current=getPreferences(MODE_PRIVATE).getInt("startTab",1).coerceIn(0,2)
-        ui.chooseSheet("启动页面",choices.toList(),current){i->getPreferences(MODE_PRIVATE).edit().putInt("startTab",i).apply();status.text="启动页面已保存"}
     }
     private fun refreshMini(){
         if(!::miniBar.isInitialized||!::miniAction.isInitialized)return
@@ -626,11 +487,11 @@ class MainActivity:ComponentActivity(){
         if(selectedTab==1&&index!=1)discoveryController?.hide()
         selectedTab=index
         clearNotice()
-        if(index==1&&discoveryController==null)discoveryController=DiscoveryController(this,discoveryPage,ui,workers.io,{open(it)},{p,q->openOfficial(p,q)},{favoritesController.contains(it)},{toggleFavorite(it)},{room->favoritesController.add(room,notifyOnLive=true);if(favoritesController.contains(room)&&!LiveReminders.enabled(this))reminderMenu()})
+        if(index==1&&discoveryController==null)discoveryController=DiscoveryController(this,discoveryPage,ui,workers.io,{open(it)},{p,q->openOfficial(p,q)},{favoritesController.contains(it)},{toggleFavorite(it)},{room->favoritesController.add(room,notifyOnLive=true);if(favoritesController.contains(room)&&!LiveReminders.enabled(this))appSettings.reminderMenu()})
         applyPageLayout()
         if(index==1)discoveryController?.show()
         if(index==2)favoritesController.show()
-        if(index==3)showSettings()
+        if(index==3)appSettings.show()
         if(index!=0)playerOverlay.setOverlayVisible(false)
         player?.let{
             it.trackSelectionParameters=it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,voiceOnly||selectedTab!=0).build()
@@ -660,7 +521,7 @@ class MainActivity:ComponentActivity(){
         playerMeta.visibility=if(wide)View.GONE else View.VISIBLE
         status.visibility=if(wide)View.GONE else View.VISIBLE
         extraControls.visibility=View.GONE
-        if(::recentSection.isInitialized)recentSection.visibility=if(full||recentRooms.isEmpty())View.GONE else View.VISIBLE
+        recentController.setVisible(!full)
         watchSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
         infoSpacing.forEach{it.visibility=if(full)View.GONE else View.VISIBLE}
         playerInfo.setPadding(dp(if(full)6 else 12),dp(if(full)4 else 12),dp(if(full)6 else 12),dp(if(full)4 else 12))
@@ -747,39 +608,6 @@ class MainActivity:ComponentActivity(){
         applyPageLayout()
         if(!inPictureInPictureMode)chatController.restoreChatIfReady()
     }
-    private fun settingsMenu(){selectTab(3)}
-    private fun codecMenu(){
-        val chosen=booleanArrayOf(LiveResolver.preferHevcHls,LiveResolver.preferHevcFlv)
-        AlertDialog.Builder(this).setTitle("H.265 高清（实验）")
-            .setMultiChoiceItems(arrayOf("H.265 HLS（硬件解码）","H.265 FLV（扩展解封装）"),chosen){_,i,checked->chosen[i]=checked}
-            .setPositiveButton("保存"){_,_->
-                LiveResolver.preferHevcHls=chosen[0];LiveResolver.preferHevcFlv=chosen[1]
-                getPreferences(MODE_PRIVATE).edit().putBoolean("hevcHls",chosen[0]).putBoolean("hevcFlv",chosen[1]).apply()
-                status.text="下次解析生效；无可用硬件时保持 H.264"
-            }.setNegativeButton("取消",null).show()
-    }
-    private fun reminderMenu(){
-        val on=LiveReminders.enabled(this)
-        val chosen=booleanArrayOf(LiveReminders.quietHours(this),LiveReminders.wifiOnly(this))
-        AlertDialog.Builder(this).setTitle("主播开播提醒 · "+if(on)"已启用" else "未启用")
-            .setMultiChoiceItems(arrayOf("夜间免打扰（23:00–08:00）","仅 Wi-Fi 检查（非计费网络）"),chosen){_,i,checked->chosen[i]=checked}
-            .setPositiveButton("保存"){_,_->
-                LiveReminders.setPolicy(this,chosen[0],chosen[1]);settingsController?.refresh();status.text="开播提醒策略已保存"
-            }
-            .setNeutralButton(if(on)"关闭提醒" else "启用提醒"){_,_->
-                LiveReminders.setPolicy(this,chosen[0],chosen[1])
-                if(on){LiveReminders.setEnabled(this,false);status.text="开播提醒已关闭"}
-                else if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-                    reminderPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                }else enableReminders()
-                settingsController?.refresh()
-            }.setNegativeButton("取消",null).show()
-    }
-    private fun enableReminders(){
-        if(!LiveReminders.permitted(this)){status.text="请先在系统设置允许通知";return}
-        LiveReminders.setEnabled(this,true)
-        status.text=if(LiveReminders.sync(this))"开播提醒已启用，实际执行时间由系统决定" else "已启用；请在收藏管理中勾选开播提醒，或检查通知权限"
-    }
     private fun voiceDetectionMenu(){
         AlertDialog.Builder(this).setTitle("小红书语音房识别")
             .setSingleChoiceItems(arrayOf("关闭","检测后提示（默认）","检测后自动切换"),voiceDetection){d,i->
@@ -849,53 +677,6 @@ class MainActivity:ComponentActivity(){
         if(r!=null)intent.putExtra("platform",r.platform.name).putExtra("id",r.id)
         startActivity(intent)
     }
-    private fun loginMenu(){
-        val platforms=Platform.entries.filter{it!=Platform.DIRECT}
-        val rows=LinkedHashMap<Platform,TextView>()
-        val dialog=ui.sheet("平台账号"){body,close->
-            body.addView(ui.label("仅检测本应用的官方网页凭据，不保证登录有效。原生取流默认使用游客模式。",12f,MobileUi.muted));body.addView(ui.gap(10))
-            platforms.forEach{p->
-                val row=ui.row().apply{background=ui.ripple(MobileUi.surface,12);setPadding(dp(10),dp(9),dp(10),dp(9));minimumHeight=dp(54)}
-                row.addView(ui.platformMark(p),LinearLayout.LayoutParams(dp(42),dp(42)))
-                val texts=ui.column().apply{setPadding(dp(10),0,0,0)}
-                texts.addView(ui.label(p.label,15f,MobileUi.text,true));texts.addView(ui.gap(5))
-                val state=ui.label("正在检测…",12f,MobileUi.muted);rows[p]=state;texts.addView(state)
-                row.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
-                row.addView(ui.label("登录 ›",12f,MobileUi.accent));row.setOnClickListener{close();openOfficial(p,"")};row.isFocusable=true
-                body.addView(row);body.addView(ui.gap(5))
-            }
-            val native=ui.styleSwitch(Switch(this).apply{text="实验：第一方取流登录态";isChecked=SessionCookies.enabled})
-            native.setOnCheckedChangeListener{_,checked->
-                SessionCookies.enabled=checked;LiveResolver.clearSessionCookies()
-                getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",checked).apply()
-                settingsController?.refresh()
-            }
-            body.addView(native);body.addView(ui.gap(12))
-            body.addView(ui.button("清除应用内全部网页登录数据"){
-                close()
-                AlertDialog.Builder(this).setTitle("清除登录数据？").setMessage("会退出本应用内所有平台网页登录，不影响系统浏览器。").setPositiveButton("清除"){_,_->
-                    SessionCookies.enabled=false;SessionCookies.invalidateLocalLogins();loginRefreshTask?.cancel(true);LiveResolver.clearSessionCookies()
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("useWebSession",false).apply()
-                    android.webkit.CookieManager.getInstance().removeAllCookies{
-                        SessionCookies.invalidateLocalLogins()
-                        workers.storage.submit{runCatching{android.webkit.CookieManager.getInstance().flush()}}
-                        status.text="已清除网页 Cookie";refreshLoginStatus(true)
-                    }
-                    android.webkit.WebStorage.getInstance().deleteAllData()
-                    settingsController?.refresh()
-                }.setNegativeButton("取消",null).show()
-            })
-        }
-        fun updateRows(){
-            if(!dialog.isShowing)return
-            rows.forEach{(p,view)->
-                val value=SessionCookies.cachedLocalLogin(p)
-                view.text=when(value){true->"检测到本地凭据";false->"未检测到登录凭据";null->"正在检测…"}
-                view.setTextColor(if(value==true)MobileUi.accent else MobileUi.muted)
-            }
-        }
-        updateRows();refreshLoginStatus(true){updateRows()}
-    }
     private fun startBackgroundAudio(room:Room){
         if(PlaybackNetwork.needsConsent(playback.cellularGuard,PlaybackNetwork.metered(this))){
             confirmMetered{approved->if(approved&&!isDestroyed){PlaybackNetwork.accept();startBackgroundAudio(room)}}
@@ -942,7 +723,7 @@ class MainActivity:ComponentActivity(){
             roomEntry.roomOpened(room)
         }
         override fun roomResolved(room:Room,resolved:Resolved){
-            rememberRoom(room,resolved.title)
+            recentController.rememberRoom(room,resolved.title)
             if(room.platform==Platform.XIAOHONGSHU)favoritesController.observeRoom(room,LiveResolver.RoomStatus(resolved.anchor.ifBlank{resolved.title},!resolved.replay,resolved.hostId,resolved.replay),!resolved.replay)
         }
         override fun attach(player:ExoPlayer?){
@@ -1005,7 +786,7 @@ class MainActivity:ComponentActivity(){
         SleepTimer.pulse()
         if(selectedTab==1)discoveryController?.show()
         if(selectedTab==2)favoritesController.show()
-        if(selectedTab==3)showSettings()
+        if(selectedTab==3)appSettings.show()
         playback.startMonitoring()
         playback.resume(!AudioService.active&&!isInPictureInPictureMode)
         chatController.restoreChatIfReady()
@@ -1022,5 +803,5 @@ class MainActivity:ComponentActivity(){
     }
     override fun onTrimMemory(level:Int){super.onTrimMemory(level);discoveryController?.trimMemory(level)}
     override fun onLowMemory(){super.onLowMemory();discoveryController?.lowMemory()}
-    override fun onDestroy(){meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);roomEntry.close();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();playback.close();updates.close();loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);roomEntry.close();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();playback.close();updates.close();appSettings.close();workers.close();super.onDestroy()}
 }
