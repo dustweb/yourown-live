@@ -6,6 +6,9 @@ import android.os.SystemClock
 import android.content.res.Configuration
 import android.content.Intent
 import android.app.AlertDialog
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.media3.ui.AspectRatioFrameLayout
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +35,14 @@ class DualActivity:Activity(){
     private var foreground=false
     private val order=mutableListOf(0,1)
     private var meteredDialog:AlertDialog?=null
+    private var networkRegistered=false
+    private var lastMetered=false
+    private val connectivity by lazy{getSystemService(ConnectivityManager::class.java)}
+    private val networkCallback=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:Network){runOnUiThread{networkChanged()}}
+        override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities){runOnUiThread{networkChanged()}}
+        override fun onLost(network:Network){runOnUiThread{networkChanged()}}
+    }
     private val prefs by lazy{getSharedPreferences("MainActivity",MODE_PRIVATE)}
     private lateinit var paneContainer:LinearLayout
     private lateinit var collapse:Button
@@ -123,8 +134,8 @@ class DualActivity:Activity(){
         // Reorder the existing view subtrees. Each logical pane keeps its
         // player, resolver generation, room, pending callbacks and sound owner.
         order.reverse()
-        paneContainer.removeAllViews()
-        order.forEach{paneContainer.addView(panes[it].wrap)}
+        order.forEach{paneContainer.bringChildToFront(panes[it].wrap)}
+        paneContainer.requestLayout();paneContainer.invalidate()
         layoutPanes()
     }
     private fun cycleAspect(i:Int){
@@ -144,6 +155,23 @@ class DualActivity:Activity(){
     }
     private fun guardMode()=CellularGuardMode.fromName(prefs.getString("cellularGuard",null))
     private fun quality()=PlaybackPolicy.effectiveQuality(QualityPreference.fromName(prefs.getString("qualityPreference",null)),PlaybackNetwork.metered(this),guardMode())
+    private fun networkChanged(){
+        if(!foreground||isDestroyed||connectivity.activeNetwork==null)return
+        val metered=PlaybackNetwork.metered(this)
+        if(lastMetered==metered)return
+        lastMetered=metered
+        if(PlaybackNetwork.needsConsent(guardMode(),metered)){
+            panes.forEach{p->
+                if(p.requested||p.player!=null){
+                    ++p.generation;p.task?.cancel(true);p.task=null
+                    p.requested=false;p.resolving=false;p.switching=false;p.suspended=null
+                    release(p);p.status.text="计费网络已暂停，点击重连确认"
+                }
+            }
+        }else if(guardMode()==CellularGuardMode.AUTO_SAVER){
+            panes.forEachIndexed{i,p->if(p.requested&&(p.room!=null||p.pendingInput.isNotBlank()))open(i,p.room,true,true)}
+        }
+    }
     private fun open(i:Int,resumeRoom:Room?=null,resuming:Boolean=false,forceFresh:Boolean=false){
         if(PlaybackNetwork.needsConsent(guardMode(),PlaybackNetwork.metered(this))){
             meteredDialog?.dismiss()
@@ -178,6 +206,9 @@ class DualActivity:Activity(){
     }
     private fun play(i:Int,index:Int){
         val pane=panes[i];val result=pane.result?:return;val stream=result.streams.getOrNull(index)?:return
+        if(PlaybackNetwork.needsConsent(guardMode(),PlaybackNetwork.metered(this))){
+            pane.requested=false;release(pane);pane.status.text="计费网络已暂停，点击重连确认";return
+        }
         release(pane);pane.line=index;pane.switching=false;pane.requested=true;stream.deferredLine?.let{pane.attempted.add(it)}
         val player=try{
             val source=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
@@ -255,9 +286,18 @@ class DualActivity:Activity(){
     override fun onConfigurationChanged(config:Configuration){super.onConfigurationChanged(config);layoutPanes()}
     override fun onStart(){
         super.onStart();foreground=true
+        val metered=PlaybackNetwork.metered(this)
+        val changed=lastMetered!=metered
+        lastMetered=metered
+        if(!networkRegistered)networkRegistered=runCatching{connectivity.registerDefaultNetworkCallback(networkCallback);true}.getOrDefault(false)
         panes.forEachIndexed{i,p->
             val snapshot=p.suspended?:return@forEachIndexed
             p.suspended=null
+            if(snapshot.shouldResume&&(PlaybackNetwork.needsConsent(guardMode(),metered)||changed&&guardMode()==CellularGuardMode.AUTO_SAVER)){
+                if(PlaybackNetwork.needsConsent(guardMode(),metered)){p.requested=false;p.status.text="计费网络已暂停，点击重连确认"}
+                else open(i,p.room,true,true)
+                return@forEachIndexed
+            }
             when(snapshot.action(SystemClock.elapsedRealtime(),p.result?.streams?.getOrNull(p.line)!=null)){
                 ResumeAction.NONE->Unit
                 ResumeAction.REUSE_LINE->{
@@ -271,6 +311,8 @@ class DualActivity:Activity(){
     }
     override fun onStop(){
         super.onStop();foreground=false;meteredDialog?.dismiss();ui.dismissSheet()
+        if(networkRegistered)runCatching{connectivity.unregisterNetworkCallback(networkCallback)}
+        networkRegistered=false
         panes.forEach{p->
             p.suspended=ResumeSnapshot(!isFinishing&&p.requested&&(p.resolving||p.switching||p.player?.playWhenReady==true),SystemClock.elapsedRealtime())
             ++p.generation;p.task?.cancel(true);p.task=null;p.resolving=false;p.switching=false

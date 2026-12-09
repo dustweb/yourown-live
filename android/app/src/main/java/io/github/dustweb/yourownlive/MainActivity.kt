@@ -954,7 +954,7 @@ class MainActivity:ComponentActivity(){
         runCatching{officialResult.launch(Intent(this,OfficialWebActivity::class.java).putExtra("platform",p.name).putExtra("url",Discovery.official(p,q)).putExtra("keyword",q.take(80)))}.onFailure{status.text="无法打开官方网页"}
     }
     private fun openDual(){
-        if(PlaybackNetwork.needsConsent(playback.cellularGuard,PlaybackNetwork.metered(this))){
+        if(current!=null&&PlaybackNetwork.needsConsent(playback.cellularGuard,PlaybackNetwork.metered(this))){
             confirmMetered{approved->if(approved&&!isDestroyed){PlaybackNetwork.accept();openDual()}}
             return
         }

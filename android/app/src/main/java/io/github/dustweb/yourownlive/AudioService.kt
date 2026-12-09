@@ -10,6 +10,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import android.os.Handler
@@ -52,6 +55,25 @@ class AudioService:Service(){
     private var switching=false
     private var requested=false
     private var noisyRegistered=false
+    private var networkRegistered=false
+    private var lastMetered=false
+    private val connectivity by lazy{getSystemService(ConnectivityManager::class.java)}
+    private val networkCallback=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:Network){handler.post{networkChanged()}}
+        override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities){handler.post{networkChanged()}}
+        override fun onLost(network:Network){handler.post{networkChanged()}}
+    }
+    private fun networkChanged(){
+        if(!active)return
+        val metered=PlaybackNetwork.metered(this)
+        if(metered==lastMetered||connectivity.activeNetwork==null)return
+        lastMetered=metered
+        if(blockedByMetered()){
+            pauseAudio("计费网络，请返回应用确认后播放");release()
+        }else if(requested&&guardMode()==CellularGuardMode.AUTO_SAVER){
+            room?.let{refreshed=true;attempted.clear();resolve(it)}
+        }
+    }
     private val prefs by lazy{getSharedPreferences("MainActivity",MODE_PRIVATE)}
     private val noisyReceiver=object:BroadcastReceiver(){
         override fun onReceive(context:Context?,intent:Intent?){
@@ -80,6 +102,8 @@ class AudioService:Service(){
             if(Build.VERSION.SDK_INT>=33)registerReceiver(noisyReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(noisyReceiver,filter)
             noisyRegistered=true
         }
+        lastMetered=PlaybackNetwork.metered(this)
+        networkRegistered=runCatching{connectivity.registerDefaultNetworkCallback(networkCallback);true}.getOrDefault(false)
         SleepTimer.listen(this){expired->if(expired){requested=false;++generation;task?.cancel(true);release();stopSelf()}else if(active)notifyState()}
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -111,7 +135,7 @@ class AudioService:Service(){
     private fun blockedByMetered()=PlaybackNetwork.needsConsent(guardMode(),PlaybackNetwork.metered(this))
     private fun resumeAudio(){
         if(!active||room==null)return
-        if(blockedByMetered()){pauseAudio("计费网络，请返回应用确认后播放");return}
+        if(blockedByMetered()){pauseAudio("计费网络，请返回应用确认后播放");release();return}
         requested=true
         val p=player
         if(p!=null&&p.playerError==null&&p.playbackState!=Player.STATE_IDLE&&p.playbackState!=Player.STATE_ENDED){
@@ -123,7 +147,7 @@ class AudioService:Service(){
         val saved=runCatching{FavoriteStore.decode(prefs.getString("favorites","[]").orEmpty())}.getOrDefault(emptyList())
         val next=RoomShortcutPolicy.nextFavorite(saved,room,step)
         if(next==null){description="没有其他收藏直播间";notifyState();return}
-        if(blockedByMetered()){pauseAudio("计费网络，请返回应用确认后播放");return}
+        if(blockedByMetered()){pauseAudio("计费网络，请返回应用确认后播放");release();return}
         // A skip while paused is an explicit user request to play the next room.
         room=next;requested=true;refreshed=false;attempted.clear();description="正在切换 "+next.platform.label
         notifyState();resolve(next)
@@ -133,7 +157,8 @@ class AudioService:Service(){
         if(blockedByMetered()){pauseAudio("计费网络，请返回应用确认后播放");release();return}
         ++generation;val ticket=generation
         switching=false;task?.cancel(true);release();resolved=null
-        val pref=PlaybackPolicy.effectiveQuality(QualityPreference.fromName(prefs.getString("qualityPreference",null)),PlaybackNetwork.metered(this),guardMode())
+        lastMetered=PlaybackNetwork.metered(this)
+        val pref=PlaybackPolicy.effectiveQuality(QualityPreference.fromName(prefs.getString("qualityPreference",null)),lastMetered,guardMode())
         task=NetworkScope.submit(worker){
             val result=runCatching{LiveResolver.resolve(r,quality=pref,forceFresh=refreshed)}
             handler.post{
@@ -230,7 +255,8 @@ class AudioService:Service(){
     override fun onTaskRemoved(rootIntent:Intent?){SleepTimer.cancel();stopSelf();super.onTaskRemoved(rootIntent)}
     override fun onDestroy(){
         if(noisyRegistered)runCatching{unregisterReceiver(noisyReceiver)}
-        noisyRegistered=false;requested=false
+        if(networkRegistered)runCatching{connectivity.unregisterNetworkCallback(networkCallback)}
+        networkRegistered=false;noisyRegistered=false;requested=false
         SleepTimer.remove(this);active=false;++generation;task?.cancel(true);worker.shutdownNow();handler.removeCallbacksAndMessages(null)
         release();session.isActive=false;session.release();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()
     }
