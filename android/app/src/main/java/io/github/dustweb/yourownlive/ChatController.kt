@@ -64,9 +64,9 @@ internal class ChatController(
         }
         renderHistory()
         if(danmakuOptions.scrolling){
-            changes.values.filterNot{it.first}.forEach{danmakuView.updateMerged(it.id,it.display())}
+            changes.values.filterNot{it.first}.forEach{danmakuView.updateMerged(it.id,it.copy(text=it.text.take(88)).display())}
             changes.values.filter{it.first}.takeLast(6).forEach{
-                danmakuView.enqueue(it.display(),it.id,danmakuOptions.mergeDuplicates)
+                danmakuView.enqueue(it.copy(text=it.text.take(88)).display(),it.id,danmakuOptions.mergeDuplicates)
             }
         }
     }

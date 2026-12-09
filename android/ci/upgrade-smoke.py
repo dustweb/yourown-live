@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a real fixed-signature RC08/RC09/1.0.3 -> current candidate upgrade on an emulator.
+"""Exercise a real fixed-signature RC08/RC09/1.0.3/1.2.0 -> current candidate upgrade on an emulator.
 
 All old data is created through the old application's actual UI, offline.
 The test never clears app data between the old and new APK installations.
@@ -19,7 +19,7 @@ ROOM = "987654321"
 ALIAS = "UpgradeAlias"
 GROUP = "UpgradeGroup"
 HISTORY = "UpgradeHistorySmoke"
-BASELINES = {"rc08": ("1.0.0-rc08", 10007), "rc09": ("1.0.0-rc09", 10008), "1.0.3": ("1.0.3", 10012)}
+BASELINES = {"rc08": ("1.0.0-rc08", 10007), "rc09": ("1.0.0-rc09", 10008), "1.0.3": ("1.0.3", 10012), "1.2.0": ("1.2.0", 10015)}
 
 
 def tap_editor(index):
@@ -78,7 +78,7 @@ def seed_old(previous):
     # Startup may restore a different tab; exercise the actual navigation.
     ui.tab("发现")
     ui.require_text("发现直播")
-    if previous == "1.0.3":
+    if previous in ("1.0.3", "1.2.0"):
         ui.tap("直播搜索关键词", "content-desc")
         ui.adb("shell", "input", "text", HISTORY)
         ui.tap("搜索直播", "content-desc")
@@ -160,9 +160,9 @@ def main():
     # Startup may restore a different tab; exercise the actual navigation.
     ui.tab("发现")
     ui.require_text("发现直播")
-    if previous == "1.0.3":
+    if previous in ("1.0.3", "1.2.0"):
         ui.require_text(HISTORY)
-        ui.log("PASS retained real stable 1.0.3 search history")
+        ui.log("PASS retained stable version search history")
     verify_favorite()
     verify_settings("浅色" if previous != "rc08" else "深色")
     ui.log("PASS retained favorite, group, pin, buffer and appearance")

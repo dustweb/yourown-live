@@ -1,7 +1,7 @@
 name: Android CI and Release
 on:
   push:
-    branches: [main, android-verify, android-1.2.0]
+    branches: [main, android-verify, android-1.3.0]
     paths:
       - 'android/**'
       - '.github/workflows/android.yml'
@@ -123,7 +123,7 @@ jobs:
           if-no-files-found: ignore
   sign:
     needs: build
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/android-verify' || github.ref == 'refs/heads/android-1.2.0') && github.repository == 'dustweb/yourown-live'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/android-verify' || github.ref == 'refs/heads/android-1.3.0') && github.repository == 'dustweb/yourown-live'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -182,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: [rc08, rc09, '1.0.3']
+        previous: [rc08, rc09, '1.0.3', '1.2.0']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -208,6 +208,7 @@ jobs:
             rc08) old_version=1.0.0-rc08; code=10007 ;;
             rc09) old_version=1.0.0-rc09; code=10008 ;;
             1.0.3) old_version=1.0.3; code=10012 ;;
+            1.2.0) old_version=1.2.0; code=10015 ;;
             *) exit 2 ;;
           esac
           gh release download "android-v$old_version" --repo "$GITHUB_REPOSITORY" --pattern "YourOwn-Live-Android-$old_version.apk" --pattern SHA256SUMS.txt --dir upgrade-old
@@ -263,10 +264,10 @@ jobs:
           python3 - <<'PY'
           import json,os
           run=json.load(open("run.json"))
-          if (run.get("head_sha")!=os.environ["GITHUB_SHA"] or run.get("head_branch") not in ("android-verify","android-1.2.0","main") or run.get("status")!="completed" or run.get("conclusion")!="success" or run.get("path")!=".github/workflows/android.yml"):
+          if (run.get("head_sha")!=os.environ["GITHUB_SHA"] or run.get("head_branch") not in ("android-verify","android-1.3.0","main") or run.get("status")!="completed" or run.get("conclusion")!="success" or run.get("path")!=".github/workflows/android.yml"):
               raise SystemExit("Candidate run is not a successful build of this main commit")
           jobs={j["name"]:j.get("conclusion") for j in json.load(open("jobs.json"))["jobs"]}
-          required=("build","runtime","sign","upgrade (rc08)","upgrade (rc09)","upgrade (1.0.3)")
+          required=("build","runtime","sign","upgrade (rc08)","upgrade (rc09)","upgrade (1.0.3)","upgrade (1.2.0)")
           if any(jobs.get(name)!="success" for name in required):
               raise SystemExit("Missing successful candidate jobs: "+str(jobs))
           print("Candidate run and all automated gates verified.")
