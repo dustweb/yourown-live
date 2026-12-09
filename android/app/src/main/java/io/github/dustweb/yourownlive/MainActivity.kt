@@ -70,7 +70,7 @@ class MainActivity:Activity(){
     private val discoveryTasks=ArrayList<Future<*>>()
     private var discoveryGeneration=0
     private val ui=MobileUi(this)
-    private val covers=CoverLoader()
+    private val covers by lazy{CoverLoader(this)}
     private var selectedTab=1
     private var entryDialog:Dialog?=null
     private lateinit var entryFeedback:TextView

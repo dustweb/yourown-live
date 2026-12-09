@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.dustweb.yourownlive"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10006
-        versionName = "1.0.0-rc07"
+        versionCode = 10007
+        versionName = "1.0.0-rc08"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -25,6 +25,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.core:core:1.15.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.activity:activity:1.9.3")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.mozilla:rhino:1.7.15")

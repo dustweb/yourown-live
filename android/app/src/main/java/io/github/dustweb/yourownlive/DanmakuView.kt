@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import kotlin.math.max
 
@@ -17,35 +18,64 @@ class DanmakuView(context:Context):View(context){
         set(value){field=value;configurePaint();clearMessages()}
     private data class Item(val text:String,val lane:Int,val start:Long,val width:Float)
     private val items=ArrayList<Item>(48)
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val newest=arrayOfNulls<Item>(12)
+    private val fill=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val outline=Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastLane=0
     private var lanes=1
+    private var scheduled=false
+    private var lastFrame=0L
+    private val frame=object:Choreographer.FrameCallback{
+        override fun doFrame(frameTimeNanos:Long){
+            scheduled=false
+            if(!isAttachedToWindow||!isShown||windowVisibility!=VISIBLE||items.isEmpty())return
+            // At most ~30 fps on 60/90/120 Hz displays. A small jitter tolerance
+            // prevents missing an entire frame due to nanosecond rounding.
+            if(lastFrame==0L||frameTimeNanos-lastFrame>=33_000_000L){
+                lastFrame=frameTimeNanos;invalidate()
+            }
+            schedule()
+        }
+    }
     init{configurePaint()}
     private fun configurePaint(){
-        paint.textSize=options.fontSp*resources.displayMetrics.scaledDensity
-        paint.color=Color.WHITE;paint.alpha=(options.opacity*255/100).coerceIn(0,255)
-        paint.style=Paint.Style.FILL;paint.setShadowLayer(2f,1f,1f,Color.BLACK)
-        lanes=max(1,(height*options.area/100f/(paint.textSize*1.45f)).toInt()).coerceAtMost(12)
+        fill.textSize=options.fontSp*resources.displayMetrics.scaledDensity
+        fill.color=Color.WHITE;fill.alpha=(options.opacity*255/100).coerceIn(0,255);fill.style=Paint.Style.FILL
+        outline.set(fill);outline.color=Color.BLACK;outline.alpha=fill.alpha
+        outline.style=Paint.Style.STROKE;outline.strokeJoin=Paint.Join.ROUND;outline.strokeWidth=(fill.textSize*0.10f).coerceAtLeast(1.5f)
+        lanes=max(1,(height*options.area/100f/(fill.textSize*1.45f)).toInt()).coerceAtMost(12)
     }
+    private fun schedule(){
+        if(!scheduled&&isAttachedToWindow&&isShown&&windowVisibility==VISIBLE&&items.isNotEmpty()){
+            scheduled=true;Choreographer.getInstance().postFrameCallback(frame)
+        }
+    }
+    private fun stopFrames(){
+        if(scheduled)Choreographer.getInstance().removeFrameCallback(frame)
+        scheduled=false;lastFrame=0L
+    }
+    override fun onAttachedToWindow(){super.onAttachedToWindow();schedule()}
+    override fun onDetachedFromWindow(){clearMessages();super.onDetachedFromWindow()}
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);configurePaint();clearMessages()}
-    override fun onVisibilityChanged(changedView:View,visibility:Int){super.onVisibilityChanged(changedView,visibility);if(visibility!=VISIBLE&&isAttachedToWindow)clearMessages()}
-    fun clearMessages(){items.clear();lastLane=0;invalidate()}
-    private fun x(item:Item,now:Long)=width-(width+item.width)*(now-item.start)/7000f
+    override fun onVisibilityChanged(changedView:View,visibility:Int){
+        super.onVisibilityChanged(changedView,visibility)
+        if(isAttachedToWindow){if(!isShown)clearMessages()else schedule()}
+    }
+    override fun onWindowVisibilityChanged(visibility:Int){super.onWindowVisibilityChanged(visibility);if(isAttachedToWindow){if(visibility!=VISIBLE)clearMessages()else schedule()}}
+    fun clearMessages(){items.clear();newest.fill(null);lastLane=0;stopFrames();invalidate()}
     fun enqueue(text:String){
-        if(!options.scrolling||width<=0||height<=0||!isShown||!options.accepts(text))return
+        if(!options.scrolling||width<=0||height<=0||!isAttachedToWindow||!isShown||!options.accepts(text))return
         val now=SystemClock.uptimeMillis()
-        items.removeAll{now-it.start>=7000}
         if(items.size>=48)return
         var lane=-1
         for(i in 0 until lanes){
-            val n=(lastLane+i)%lanes
-            if(items.none{it.lane==n&&x(it,now)+it.width>width-paint.textSize}){lane=n;break}
+            val n=(lastLane+i)%lanes;val prev=newest[n]
+            if(prev==null||DanmakuMotion.canEnter(width,prev.start,prev.width,now,fill.textSize)){lane=n;break}
         }
         if(lane<0)return
-        val empty=items.isEmpty()
         val value=text.take(100);lastLane=(lane+1)%lanes
-        items.add(Item(value,lane,now,paint.measureText(value)))
-        if(empty)invalidate()
+        val item=Item(value,lane,now,fill.measureText(value))
+        newest[lane]=item;items.add(item);schedule()
     }
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas)
@@ -54,10 +84,12 @@ class DanmakuView(context:Context):View(context){
         val iter=items.iterator()
         while(iter.hasNext()){
             val item=iter.next()
-            if(now-item.start>=7000){iter.remove();continue}
-            canvas.drawText(item.text,x(item,now),paint.textSize*(1.25f+item.lane*1.45f),paint)
+            if(DanmakuMotion.exited(width,item.start,item.width,now)){
+                iter.remove();if(newest[item.lane]===item)newest[item.lane]=null;continue
+            }
+            val x=DanmakuMotion.x(width,item.start,now);val y=fill.textSize*(1.25f+item.lane*1.45f)
+            canvas.drawText(item.text,x,y,outline);canvas.drawText(item.text,x,y,fill)
         }
-        // Intentionally avoid 90/120 Hz overlay invalidations on high-refresh phones.
-        if(items.isNotEmpty()&&isShown)postInvalidateDelayed(33L)
+        if(items.isEmpty())stopFrames()
     }
 }
