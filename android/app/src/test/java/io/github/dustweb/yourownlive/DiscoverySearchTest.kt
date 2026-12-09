@@ -8,7 +8,7 @@ import org.junit.Test
 class DiscoverySearchTest {
     @Test fun biliGroupedRoomsAndLiveAnchorsDeduplicate(){
         val result=Discovery.parseBiliSearch(JSONObject("""{"code":0,"data":{"result":{"live_room":[{"roomid":123,"title":"<em>直播</em>","uname":"主播","online":18000}],"live_user":[{"roomid":123,"uname":"重复","live_status":1},{"roomid":"456","uname":"在播","live_status":1},{"roomid":789,"live_status":0}]}}}"""))
-        assertEquals(listOf("123","456","789","999"),result.map{it.room.id})
+        assertEquals(listOf("123","456","789"),result.map{it.room.id})
         assertFalse(result.last().live)
         assertEquals("直播",result.first().title)
         assertEquals(18000L,result.first().viewers)
@@ -140,7 +140,7 @@ class DiscoverySearchTest {
         val wrapped=JSONObject("""{"lives":{"rawdata":{"title":"赛事"},"author":{"web_rid":"789","nickname":"主播四"}}}""")
         val list=JSONArray().put(raw).put(lives).put(wrapped).put(cell).put(JSONObject("""{"room":{"web_rid":"456","owner":{"nickname":"重复"}}}""")).put(JSONObject("""{"room":{"id_str":"111"}}"""))
         val result=Discovery.parseDouyinSearch(JSONObject().put("status_code",0).put("data",list))
-        assertEquals(listOf("123","456","789"),result.map{it.room.id})
+        assertEquals(listOf("123","456","789","999"),result.map{it.room.id})
         assertEquals(listOf("主播一","主播二","主播四","主播三"),result.map{it.anchor})
         assertEquals("https://example.invalid/avatar",result.first().cover)
     }
