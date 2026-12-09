@@ -71,12 +71,22 @@ object LiveResolver {
     }
     private fun https(s:String)=s.replaceFirst(Regex("^http:",RegexOption.IGNORE_CASE),"https:")
     private fun valid(s:String)=s.toHttpUrlOrNull()?.isHttps==true
-    fun resolve(r:Room,forceAvc:Boolean=false):Resolved=when(r.platform){
+    internal fun invalidateRoom(r:Room){
+        when(r.platform){
+            Platform.BILIBILI->roomCache.invalidate("bili:"+r.id)
+            Platform.HUYA->roomCache.invalidate("huya:"+r.id)
+            Platform.DOUYU->roomCache.invalidate("douyu:"+r.id)
+            Platform.DOUYIN->roomCache.invalidate("douyin:"+r.id)
+            Platform.XIAOHONGSHU->XiaohongshuResolver.invalidate(r)
+            Platform.DIRECT->Unit
+        }
+    }
+    fun resolve(r:Room,forceAvc:Boolean=false,forceFresh:Boolean=false):Resolved=when(r.platform){
         Platform.DIRECT->Resolved("媒体直链",listOf(Stream(r.id,"直链",r.id.toHttpUrl().encodedPath.endsWith(".m3u8",true),enhancedFlv=!forceAvc&&hevcFlvEnabled()&&r.id.toHttpUrl().encodedPath.endsWith(".flv",true))))
-        Platform.BILIBILI->bili(r,forceAvc)
-        Platform.HUYA->huya(r,forceAvc)
-        Platform.DOUYU->douyu(r,forceAvc)
-        Platform.DOUYIN->douyin(r,forceAvc)
+        Platform.BILIBILI->bili(r,forceAvc,forceFresh)
+        Platform.HUYA->huya(r,forceAvc||forceFresh)
+        Platform.DOUYU->douyu(r,forceAvc||forceFresh)
+        Platform.DOUYIN->douyin(r,forceAvc,forceFresh)
         Platform.XIAOHONGSHU->XiaohongshuResolver.resolve(r)
     }
     private val wbi=intArrayOf(46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52)
@@ -88,10 +98,10 @@ object LiveResolver {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any{!it.isEncoder&&it.isHardwareAccelerated&&it.supportedTypes.any{type->type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC,true)}}
     }.getOrDefault(false)}
     private fun hasHevcDecoder()=hevcHardware
-    private fun bili(r:Room,forceAvc:Boolean):Resolved{
+    private fun bili(r:Room,forceAvc:Boolean,forceFresh:Boolean):Resolved{
         val ref=r.page()
         val headers=mapOf("Referer" to ref,"User-Agent" to UA)
-        val data=biliRoomInfo(r,forceAvc)
+        val data=biliRoomInfo(r,forceAvc||forceFresh)
         if(data.has("live_status"))check(data.optInt("live_status")==1){"主播未开播"}
         val rid=data.optLong("room_id").takeIf{it>0}?.toString()?:r.id
         val params=mapOf("room_id" to rid,"no_playurl" to "0","mask" to "1","platform" to "web","protocol" to "0,1","format" to "0,1,2","codec" to (if(!forceAvc&&(hevcHls()||hevcFlvEnabled()))"0,1" else "0"),"dolby" to "5","panorama" to "1","ptype" to "8")
@@ -155,6 +165,7 @@ object LiveResolver {
     private fun huya(r:Room,fresh:Boolean):Resolved{
         val ref="https://m.huya.com/"
         val rid=huyaRoomId(r.id)
+        if(fresh)roomCache.invalidate("huya:"+rid)
         return parseHuyaPlay(huyaProfile(rid,fresh),::huyaAnti)
     }
     internal fun parseHuyaPlay(data:JSONObject,sign:(String,String,Int)->String):Resolved{
@@ -259,9 +270,9 @@ object LiveResolver {
         val room=root.optJSONObject("data")?.optJSONArray("data")?.optJSONObject(0)?:error("抖音未返回房间信息")
         room
     }
-    private fun douyin(r:Room,forceAvc:Boolean):Resolved{
+    private fun douyin(r:Room,forceAvc:Boolean,forceFresh:Boolean):Resolved{
         val ref=r.page()
-        return parseDouyinPlay(douyinRoom(r,forceAvc),ref,!forceAvc&&hevcHls(),!forceAvc&&hevcFlvEnabled())
+        return parseDouyinPlay(douyinRoom(r,forceAvc||forceFresh),ref,!forceAvc&&hevcHls(),!forceAvc&&hevcFlvEnabled())
     }
     internal fun parseDouyinPlay(room:JSONObject,ref:String,allowHevcHls:Boolean,allowHevcFlv:Boolean):Resolved{
         check(room.optInt("status")==2){"主播未开播"}

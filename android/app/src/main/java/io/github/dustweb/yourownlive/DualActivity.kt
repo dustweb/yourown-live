@@ -130,7 +130,7 @@ class DualActivity:Activity(){
         release(pane);pane.line=index;pane.switching=false;pane.requested=true;stream.deferredLine?.let{pane.attempted.add(it)}
         val player=try{
             val source=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers)
-            PlaybackSources.builder(this,source,stream,PlaybackSources.Mode.DUAL).build()
+            PlaybackSources.builder(this,source,stream,PlaybackSources.Mode.DUAL,decoderMode=DecoderMode.fromName(getSharedPreferences("MainActivity",MODE_PRIVATE).getString("decoderMode",null))).build()
         }catch(e:Exception){pane.requested=false;pane.status.text="解码器初始化失败";return}
         pane.player=player;pane.video.player=player;applyAudio()
         pane.status.text=result.title.take(30)+" · "+stream.label

@@ -26,3 +26,5 @@
 -keep enum io.github.dustweb.yourownlive.BufferProfile { *; }
 
 -keep enum io.github.dustweb.yourownlive.VideoAspectMode { *; }
+
+-keep enum io.github.dustweb.yourownlive.DecoderMode { *; }

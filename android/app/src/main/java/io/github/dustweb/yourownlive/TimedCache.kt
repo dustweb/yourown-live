@@ -23,6 +23,8 @@ class TimedCache<K:Any,V:Any>(private val capacity:Int,private val clock:()->Lon
         while(values.size>capacity)values.remove(values.keys.first())
     }
     @Synchronized fun clear(){++epoch;values.clear()}
+    /** Drop this entry and prevent already in-flight loads from republishing it. */
+    @Synchronized fun invalidate(key:K){++epoch;values.remove(key)}
     fun load(key:K,ttl:Long,refresh:Boolean=false,accept:(V)->Boolean={true},loader:()->V):V{
         require(ttl>0)
         if(!refresh)get(key)?.let{return it}

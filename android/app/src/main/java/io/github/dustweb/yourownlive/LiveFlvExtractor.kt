@@ -166,8 +166,15 @@ object PlaybackSources{
     enum class Mode(val targetMiB:Int,val minMs:Int,val maxMs:Int){
         SINGLE(48,5000,20000),DUAL(24,4000,14000),AUDIO(12,5000,18000)
     }
-    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream,mode:Mode=Mode.SINGLE,profile:BufferProfile=BufferProfile.BALANCED):androidx.media3.exoplayer.ExoPlayer.Builder{
+    fun builder(context:android.content.Context,data:DataSource.Factory,stream:Stream,mode:Mode=Mode.SINGLE,profile:BufferProfile=BufferProfile.BALANCED,decoderMode:DecoderMode=DecoderMode.DEFAULT):androidx.media3.exoplayer.ExoPlayer.Builder{
         val renderers=androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        if(decoderMode==DecoderMode.SOFTWARE_FIRST){
+            // Keep the full compatible decoder list, including hardware fallback.
+            renderers.setMediaCodecSelector(androidx.media3.exoplayer.mediacodec.MediaCodecSelector{mime,secure,tunnel->
+                val available=androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime,secure,tunnel)
+                if(mime.startsWith("video/"))PlaybackPolicy.decoderOrder(available,decoderMode){it.softwareOnly}else available
+            })
+        }
         val min=if(mode==Mode.SINGLE)profile.minMs else mode.minMs
         val max=if(mode==Mode.SINGLE)profile.maxMs else mode.maxMs
         val start=if(mode==Mode.SINGLE)profile.startMs else 1000

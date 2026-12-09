@@ -36,6 +36,7 @@ internal class PlayerController(
         fun playWhenReady(player:ExoPlayer,ready:Boolean)
         fun playing(player:ExoPlayer,playing:Boolean)
         fun message(message:String)
+        fun decoderSuggested(room:Room,mode:DecoderMode){}
     }
     private val app=context.applicationContext
     private val main=Handler(Looper.getMainLooper())
@@ -46,6 +47,8 @@ internal class PlayerController(
     private var listener:Player.Listener?=null
     private var playerProfile:BufferProfile?=null
     private var playerEnhanced:Boolean?=null
+    private var playerDecoder:DecoderMode?=null
+    private val decoderRecovery=DecoderRecovery()
     private var suspended:ResumeSnapshot?=null
     private var autoResumeAllowed=false
     private var firstFrameStarted=0L
@@ -86,22 +89,41 @@ internal class PlayerController(
     var bufferProfile=runCatching{BufferProfile.valueOf(preferences.getString("bufferProfile","BALANCED").orEmpty())}.getOrDefault(BufferProfile.BALANCED)
         set(value){field=value;preferences.edit().putString("bufferProfile",value.name).apply()}
 
-    fun open(room:Room,automatic:Boolean=false){
+    var decoderMode=DecoderMode.fromName(preferences.getString("decoderMode",null))
+        private set
+
+    fun changeDecoderMode(mode:DecoderMode,retry:Boolean){
+        if(closed)return
+        decoderMode=mode
+        preferences.edit().putString("decoderMode",mode.name).apply()
+        decoderRecovery.reset()
+        if(retry)reconnect()
+        else events.changed()
+    }
+    fun reconnect(){
+        if(closed)return
+        val room=current?:return
+        open(room,automatic=false,forceFresh=true)
+    }
+    fun open(room:Room,automatic:Boolean=false,forceFresh:Boolean=false){
         if(closed)return
         task?.cancel(true);val ticket=++generation
         val changed=current!=room
         resetPlayback(keepInstance=true)
         suspended=null;autoResumeAllowed=true
         resolveStarted=SystemClock.elapsedRealtime();resolveMs=null;firstFrameMs=null;endToEndMs=null
-        if(!automatic)refreshAttempts=0
+        if(!automatic){refreshAttempts=0;decoderRecovery.reset()}
         attemptedDeferred.clear();lineAttempts=0
         if(changed)lastPlaybackError=""
         current=room;result=null;index=0;resolving=true
         events.roomOpened(room,changed,automatic);events.changed()
         events.message("正在解析 "+room.platform.label)
-        val compatibility=automatic&&refreshAttempts>0
+        val compatibility=automatic&&refreshAttempts>0||decoderMode==DecoderMode.SOFTWARE_FIRST
         task=NetworkScope.submit(worker){
-            val found=runCatching{LiveResolver.resolve(room,forceAvc=compatibility)}
+            val found=runCatching{
+                if(forceFresh)LiveResolver.invalidateRoom(room)
+                LiveResolver.resolve(room,forceAvc=compatibility,forceFresh=forceFresh)
+            }
             main.post{
                 if(ticket!=generation||closed)return@post
                 task=null
@@ -121,12 +143,12 @@ internal class PlayerController(
         val r=result?:return;val stream=r.streams.getOrNull(i)?:return
         stream.deferredLine?.let{attemptedDeferred.add(it)}
         val enhanced=stream.enhancedFlv&&!stream.hls
-        val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)
+        val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)&&PlaybackPolicy.canReuseDecoder(playerDecoder,decoderMode)
         resetPlayback(keepInstance=reuse);index=i
         autoResumeAllowed=true;firstFrameStarted=SystemClock.elapsedRealtime();firstFrameMs=null
         val p=try{
-            player?:PlaybackSources.builder(app,OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers),stream,profile=bufferProfile).build().also{
-                playerProfile=bufferProfile;playerEnhanced=enhanced
+            player?:PlaybackSources.builder(app,OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers),stream,profile=bufferProfile,decoderMode=decoderMode).build().also{
+                playerProfile=bufferProfile;playerEnhanced=enhanced;playerDecoder=decoderMode
             }
         }catch(e:Exception){
             stop(false);events.message("播放器初始化失败");return
@@ -138,6 +160,7 @@ internal class PlayerController(
         val l=object:Player.Listener{
             override fun onRenderedFirstFrame(){
                 if(!valid())return
+                decoderRecovery.rendered()
                 if(firstFrameMs==null){
                     val now=SystemClock.elapsedRealtime();firstFrameMs=now-firstFrameStarted
                     if(endToEndMs==null&&resolveStarted>0L)endToEndMs=now-resolveStarted
@@ -175,7 +198,11 @@ internal class PlayerController(
                 if(state==Player.STATE_ENDED&&p.playWhenReady&&current?.platform!=Platform.DIRECT&&!r.replay)failover(p,"直播流结束")
                 events.changed()
             }
-            override fun onPlayerError(error:PlaybackException){if(valid())failover(p,error.errorCodeName)}
+            override fun onPlayerError(error:PlaybackException){
+                if(!valid())return
+                if(autoResumeAllowed&&decoderRecovery.record(PlaybackPolicy.isDecoderFailure(error.errorCode)))current?.let{events.decoderSuggested(it,decoderMode)}
+                failover(p,error.errorCodeName)
+            }
         }
         listener=l;p.addListener(l)
         // Each line gets its own headers and extractor. Reuse the player, not
@@ -264,7 +291,7 @@ internal class PlayerController(
         if(keepInstance&&old!=null){
             old.playWhenReady=false;old.stop();old.clearMediaItems()
         }else{
-            player=null;events.attach(null);old?.release();playerProfile=null;playerEnhanced=null
+            player=null;events.attach(null);old?.release();playerProfile=null;playerEnhanced=null;playerDecoder=null
         }
         resolving=false
         if(!closed)events.changed()

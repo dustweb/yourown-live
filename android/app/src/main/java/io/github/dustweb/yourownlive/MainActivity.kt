@@ -156,6 +156,7 @@ class MainActivity:ComponentActivity(){
     private var playerLocked:Boolean
         get()=playerOverlay.playerLocked
         set(value){playerOverlay.playerLocked=value}
+    private var decoderPrompt:AlertDialog?=null
     private var voiceOnly=false
     private val voiceProbe=VoiceProbe()
     private var voiceDetection=1
@@ -480,7 +481,8 @@ class MainActivity:ComponentActivity(){
         fun a(name:String,icon:Int,action:()->Unit)=MobileUi.SheetAction(name,icon,action)
         ui.actionSheet("更多播放操作",listOf(
             a("打开直播",R.drawable.ic_add){showRoomEntry()},
-            a("重新连接",R.drawable.ic_refresh){current?.let{open(it)}?:showRoomEntry()},
+            a("重新拉流",R.drawable.ic_refresh){reconnectCurrent()},
+            a("解码兼容模式",R.drawable.ic_quality){decoderMenu()},
             a(if(wide)"退出全屏" else "全屏",R.drawable.ic_expand){rotate()},
             a("画中画",R.drawable.ic_nav_live){enterPip()},
             a("分享",R.drawable.ic_link){shareRoom()},
@@ -496,6 +498,7 @@ class MainActivity:ComponentActivity(){
         ))
     }
     private fun stopPlayback(clearRoom:Boolean){
+        decoderPrompt?.dismiss()
         SleepTimer.cancel()
         ++inputRequest;shortTask?.cancel(true)
         playback.stop(clearRoom);chatController.stopChat()
@@ -562,6 +565,7 @@ class MainActivity:ComponentActivity(){
                     if(LiveResolver.preferHevcHls||LiveResolver.preferHevcFlv)"实验模式" else "H.264"
                 }){codecMenu()},
                 entry("播放缓冲","低延迟、均衡、稳定",{bufferProfile.label}){bufferMenu()},
+                entry("解码兼容模式","默认硬解优先 / 优先软件解码",{playback.decoderMode.label}){decoderMenu()},
                 entry("定时关闭","到期停止播放器与后台音频",{SleepTimer.label()}){sleepTimerMenu()},
                 entry("画面比例","适应、铺满裁剪、拉伸",{aspectMode.label}){playerOverlay.cycleAspectMode()},
                 entry("后台听直播","锁屏及通知栏音频控制",{if(AudioService.active)"运行中" else "关闭"}){audioMenu()},
@@ -601,6 +605,41 @@ class MainActivity:ComponentActivity(){
             runCatching{SessionCookies.refreshLocalLogins(force)}
             runOnUiThread{if(!isDestroyed&&!isFinishing){settingsController?.refresh();after?.invoke()}}
         }
+    }
+    private fun reconnectCurrent(){
+        val room=current
+        if(room==null){showRoomEntry();return}
+        if(AudioService.active)stopService(Intent(this,AudioService::class.java))
+        selectTab(0);ensureWatchPage()
+        playback.reconnect()
+        showNotice(if(room.platform==Platform.DIRECT)"正在重新连接原直链" else "正在重新获取直播线路")
+    }
+    private fun decoderMenu(){
+        val modes=DecoderMode.entries
+        ui.chooseSheet("解码兼容模式",modes.map{it.label},playback.decoderMode.ordinal,
+            listOf("沿用 Media3 默认兼容解码顺序","优先设备已安装的软件解码器，保留硬解回退；耗电可能增加")){i->
+            val mode=modes[i]
+            if(mode!=playback.decoderMode){
+                playback.changeDecoderMode(mode,playback.shouldRestore()&&!AudioService.active)
+                settingsController?.refresh()
+                showNotice("解码："+mode.label)
+            }
+        }
+    }
+    private fun offerDecoderRetry(room:Room,mode:DecoderMode){
+        if(!activityStarted||isDestroyed||isFinishing||isInPictureInPictureMode||selectedTab!=0||decoderPrompt!=null){
+            status.text="连续解码异常，可在播放菜单切换兼容模式"
+            return
+        }
+        val alternate=mode.alternate()
+        val dialog=AlertDialog.Builder(this).setTitle("解码兼容提示")
+            .setMessage("连续出现解码异常，是否切换至“"+alternate.label+"”并重新获取线路？软件解码是否可用取决于设备及视频格式。")
+            .setPositiveButton("切换并重试"){_,_->
+                if(current==room&&playback.decoderMode==mode){playback.changeDecoderMode(alternate,true);settingsController?.refresh()}
+            }.setNegativeButton("保留当前模式",null).create()
+        decoderPrompt=dialog
+        dialog.setOnDismissListener{if(decoderPrompt===dialog)decoderPrompt=null}
+        dialog.show()
     }
     private fun bufferMenu(){
         val profiles=BufferProfile.entries
@@ -839,6 +878,7 @@ class MainActivity:ComponentActivity(){
             "音频："+(audio?.sampleMimeType?:"未解析"),
             "缓冲："+(p?.totalBufferedDuration?:0L)+" ms",
             "缓冲策略："+bufferProfile.label,
+            "解码模式："+playback.decoderMode.label,
             "房间解析："+(playback.resolveMs?.let{it.toString()+" ms"}?:"暂无"),
             "媒体首帧："+(playback.firstFrameMs?.let{it.toString()+" ms"}?:"暂无"),
             "进入直播至首帧："+(playback.endToEndMs?.let{it.toString()+" ms"}?:"暂无"),
@@ -1006,7 +1046,7 @@ class MainActivity:ComponentActivity(){
         }
         override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
             ensureWatchPage()
-            if(changed){voiceOnly=false;voiceSuppressed=false;if(chatResumeRoom!=room)chatResumeRoom=null}
+            if(changed){decoderPrompt?.dismiss();voiceOnly=false;voiceSuppressed=false;if(chatResumeRoom!=room)chatResumeRoom=null}
             videoRatio=16f/9f
             if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
             if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
@@ -1043,6 +1083,7 @@ class MainActivity:ComponentActivity(){
             if(!ready||overlayVisible)playerOverlay.showOverlay()
         }
         override fun playing(player:ExoPlayer,playing:Boolean){if(playing&&player.videoFormat!=null)startVoiceProbe(player)}
+        override fun decoderSuggested(room:Room,mode:DecoderMode){offerDecoderRetry(room,mode)}
         override fun message(message:String){if(!isDestroyed&&::status.isInitialized)status.text=message.replace(Regex("https?://\\S+"),"[链接]").take(200)}
     }
     private fun updateScreenAwake(p:ExoPlayer){video.keepScreenOn=selectedTab==0&&!voiceOnly&&p.playWhenReady&&(p.playbackState==Player.STATE_BUFFERING||p.playbackState==Player.STATE_READY)}
@@ -1097,5 +1138,5 @@ class MainActivity:ComponentActivity(){
         if(!resume)chatResumeRoom=null
         status.text=if(resume)"返回前台后自动恢复直播" else "已停止播放"
     }
-    override fun onDestroy(){if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
+    override fun onDestroy(){decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);entryDialog?.dismiss();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();++inputRequest;shortTask?.cancel(true);playback.close();updateTask?.cancel(true);loginRefreshTask?.cancel(true);workers.close();super.onDestroy()}
 }

@@ -23,6 +23,7 @@ object XiaohongshuResolver {
     private val recent=LinkedHashMap<String,Cached>()
     private val cacheLock=Any()
     fun clearCache(){synchronized(cacheLock){recent.clear()}}
+    fun invalidate(room:Room){synchronized(cacheLock){recent.remove(cacheKey(room))}}
     private fun cacheKey(room:Room)=room.id
     private fun cached(room:Room):Meta?=synchronized(cacheLock){
         recent[cacheKey(room)]?.takeIf{it.until>System.currentTimeMillis()}?.meta

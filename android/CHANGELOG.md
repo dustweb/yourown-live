@@ -2,6 +2,10 @@
 
 以下历史段落保留当时的开发状态，旧版本的限制不代表当前版本。
 
+## 1.2.0 candidate
+
+HTTPS WebDAV 手动同步及 Keystore 加密本机凭据；强制重新拉流、按房间缓存失效、软件解码优先及连续解码异常提示。保留固定签名与真机门禁。
+
 ## 1.1.1 candidate
 
 分离 PlayerOverlayController 与 ChatController；增加八类热门分区、独立有界缓存及关键词回退，移除未使用的 stale 字段。升级测试增加竖屏初始化。
