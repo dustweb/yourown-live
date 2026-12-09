@@ -183,6 +183,9 @@ class MainActivity:Activity(){
     private var liveOnly=false
     private var groupFilter=""
     private var lineAttempts=0
+    private var deferredTask:Future<*>?=null
+    private val attemptedDeferred=HashSet<DeferredLine>()
+    private var deferredGeneration=0
     private var refreshAttempts=0
     private var stallTimeout:Runnable?=null
     private var retryTimeout:Runnable?=null
@@ -1232,6 +1235,7 @@ class MainActivity:Activity(){
         task?.cancel(true);val ticket=++generation
         release()
         if(!automatic)refreshAttempts=0
+        cancelDeferred();attemptedDeferred.clear()
         if(current!=r){voiceOnly=false;voiceSuppressed=false;lastPlaybackError=""}
         lineAttempts=0
         current=r;result=null;index=0;resolving=true;videoRatio=16f/9f;refreshMini()
@@ -1248,7 +1252,7 @@ class MainActivity:Activity(){
             runOnUiThread{
                 if(ticket!=generation||isFinishing||isDestroyed)return@runOnUiThread
                 found.onSuccess{
-                    resolving=false;result=it;lines.isEnabled=it.streams.isNotEmpty()
+                    resolving=false;result=it;lines.isEnabled=it.streams.isNotEmpty()||it.deferred.isNotEmpty()
                     rememberRoom(r,it.title)
                     if(r.platform==Platform.XIAOHONGSHU){
                         roomStates[r]=LiveResolver.RoomStatus(it.anchor.ifBlank{it.title},!it.replay,it.hostId,it.replay)
@@ -1312,6 +1316,8 @@ class MainActivity:Activity(){
             if(player!==p||ticket!=generation||isDestroyed)return@Runnable
             if(next<r.streams.size&&lineAttempts<5){
                 lineAttempts++;play(next)
+            }else if(lineAttempts<5&&r.deferred.any{it !in attemptedDeferred}){
+                lineAttempts++;loadDeferred(r.deferred.first{it !in attemptedDeferred},true)
             }else if((room.platform!=Platform.DIRECT||r.streams.getOrNull(index)?.enhancedFlv==true)&&refreshAttempts<2){
                 refreshAttempts++;open(room,true)
             }else{
@@ -1351,9 +1357,45 @@ class MainActivity:Activity(){
         })
         video.setOnTouchListener{_,event->if(isInPictureInPictureMode)false else detector.onTouchEvent(event)}
     }
+    private fun cancelDeferred(){
+        ++deferredGeneration;deferredTask?.cancel(true);deferredTask=null
+    }
+    private fun loadDeferred(line:DeferredLine,automatic:Boolean){
+        val room=current?:return
+        val original=result?:return
+        cancelDeferred();val ticket=deferredGeneration
+        val roomTicket=generation
+        attemptedDeferred.add(line)
+        status.text="正在解析 "+line.label
+        deferredTask=NetworkScope.submit(executor){
+            val found=runCatching{LiveResolver.resolveDeferred(room,line)}
+            runOnUiThread{
+                if(roomTicket!=generation||ticket!=deferredGeneration||current!=room||isDestroyed)return@runOnUiThread
+                deferredTask=null
+                found.onSuccess{stream->
+                    val existing=result?:original
+                    val next=existing.streams.filterNot{it.url==stream.url}+stream
+                    result=existing.copy(streams=next)
+                    lines.isEnabled=true
+                    play(next.lastIndex)
+                }.onFailure{
+                    if(automatic){
+                        val next=result?.deferred?.firstOrNull{it !in attemptedDeferred}
+                        if(next!=null&&lineAttempts<5){lineAttempts++;loadDeferred(next,true)}
+                        else if(refreshAttempts<2){refreshAttempts++;open(room,true)}
+                        else{release();status.text="备用线路不可用，请手动重连"}
+                    }else status.text="线路解析失败，原播放不受影响"
+                }
+            }
+        }
+    }
     private fun choose(){
         val r=result?:return
-        AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(r.streams.map{it.label}.toTypedArray(),index){d,i->d.dismiss();lineAttempts=0;refreshAttempts=0;play(i)}.setNegativeButton("取消",null).show()
+        val names=r.streams.map{it.label}+r.deferred.map{it.label+" · 按需解析"}
+        AlertDialog.Builder(this).setTitle("选择线路 / 画质").setSingleChoiceItems(names.toTypedArray(),index){d,i->
+            d.dismiss();cancelDeferred();lineAttempts=0;refreshAttempts=0;attemptedDeferred.clear()
+            if(i<r.streams.size)play(i)else loadDeferred(r.deferred[i-r.streams.size],false)
+        }.setNegativeButton("取消",null).show()
     }
     private fun browserRoom(r:Room){
         if(r.platform==Platform.DIRECT){status.text="媒体直链请直接播放";return}
@@ -1519,6 +1561,7 @@ class MainActivity:Activity(){
         applyPageLayout()
     }
     private fun release(){
+        cancelDeferred()
         chatHandler.removeCallbacks(watchTick);recordWatch();video.keepScreenOn=false
         voiceProbe.stop();if(::voiceHint.isInitialized)voiceHint.visibility=View.GONE
         stallTimeout?.let{chatHandler.removeCallbacks(it)};stallTimeout=null

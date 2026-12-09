@@ -41,6 +41,8 @@ class AudioService:Service(){
     private var room:Room?=null
     private var resolved:Resolved?=null
     private var refreshed=false
+    private val attempted=HashSet<DeferredLine>()
+    private var switching=false
     private var description="正在解析"
     private lateinit var session:MediaSession
     private val channel="live_audio"
@@ -64,7 +66,7 @@ class AudioService:Service(){
             START->{
                 val parsed=runCatching{RoomInput.parse(intent.getStringExtra("id").orEmpty(),Platform.valueOf(intent.getStringExtra("platform").orEmpty()))}.getOrNull()
                 if(parsed==null){stopSelf();return START_NOT_STICKY}
-                room=parsed;refreshed=false;description="正在连接 "+parsed.platform.label
+                room=parsed;refreshed=false;attempted.clear();switching=false;description="正在连接 "+parsed.platform.label
                 startForeground(55,notification());active=true
                 resolve(parsed)
             }
@@ -74,7 +76,7 @@ class AudioService:Service(){
     }
     private fun resolve(r:Room){
         ++generation;val ticket=generation
-        task?.cancel(true);release();resolved=null
+        switching=false;task?.cancel(true);release();resolved=null
         task=NetworkScope.submit(worker){
             val result=runCatching{LiveResolver.resolve(r)}
             handler.post{
@@ -86,7 +88,7 @@ class AudioService:Service(){
     private fun play(index:Int){
         val result=resolved?:return
         val line=result.streams.getOrNull(index)?:return
-        release()
+        switching=false;release()
         val factory=OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(line.headers)
         val p=PlaybackSources.builder(this,factory,line,PlaybackSources.Mode.AUDIO).build()
         player=p
@@ -108,12 +110,36 @@ class AudioService:Service(){
         p.setMediaItem(media);p.playWhenReady=true;p.prepare();notifyState()
     }
     private fun failover(index:Int,p:ExoPlayer){
+        if(switching)return
+        switching=true
         handler.postDelayed({
             if(player!==p||!active)return@postDelayed
             if(index+1<(resolved?.streams?.size?:0)&&index<4)play(index+1)
+            else if(room!=null&&resolved?.deferred?.any{it !in attempted}==true&&attempted.size<4)loadAlternative()
             else if(!refreshed&&room!=null){refreshed=true;resolve(room!!)}
             else{release();description="直播音频连接失败";notifyState()}
         },1500)
+    }
+    private fun loadAlternative(){
+        val r=room?:return
+        val original=resolved?:return
+        val line=original.deferred.firstOrNull{it !in attempted}?:return
+        attempted.add(line);val ticket=generation
+        task?.cancel(true)
+        task=NetworkScope.submit(worker){
+            val found=runCatching{LiveResolver.resolveDeferred(r,line)}
+            handler.post{
+                if(ticket!=generation||!active)return@post
+                found.onSuccess{stream->
+                    val next=original.streams.filterNot{it.url==stream.url}+stream
+                    resolved=original.copy(streams=next);play(next.lastIndex)
+                }.onFailure{
+                    if(original.deferred.any{it !in attempted}&&attempted.size<4)loadAlternative()
+                    else if(!refreshed){refreshed=true;resolve(r)}
+                    else{release();switching=false;description="直播音频连接失败";notifyState()}
+                }
+            }
+        }
     }
     private fun action(action:String,code:Int)=PendingIntent.getService(this,code,Intent(this,AudioService::class.java).setAction(action),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun notification():Notification{

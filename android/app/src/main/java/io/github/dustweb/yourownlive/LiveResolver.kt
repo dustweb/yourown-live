@@ -17,7 +17,7 @@ import kotlin.random.Random
 
 // Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
 data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false)
-data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false)
+data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false,val deferred:List<DeferredLine> = emptyList())
 object LiveResolver {
     internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     internal const val MOBILE="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -193,50 +193,60 @@ object LiveResolver {
         if(ratio!=0)out["ratio"]=ratio.toString()
         return out.entries.joinToString("&"){enc(it.key)+"="+enc(it.value)}
     }
-    private fun douyu(r:Room,fresh:Boolean):Resolved{
-        val info=runCatching{douyuInfo(r,fresh)}.getOrNull()
-        val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString() ?: r.id
-        if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
-        require(rid.all{it.isDigit()}){"斗鱼暂需要数字房间号"}
+    private fun douyuSignedRequest(rid:String):String{
         val ref="https://www.douyu.com/"+rid
         val code=json("https://www.douyu.com/swf_api/homeH5Enc?rids="+enc(rid),ref).optJSONObject("data")?.optString("room"+rid).orEmpty()
         check(code.isNotBlank()){"斗鱼未返回签名脚本"}
-        val did=SessionCookies.douyuDid()?: "10000000000000000000000000001501"
+        val did=SessionCookies.douyuDid()?:"10000000000000000000000000001501"
         val signed=DouyuSandbox.sign(code,rid,did,System.currentTimeMillis()/1000)
         check(signed.isNotBlank()&&signed.length<8192){"斗鱼签名失败"}
-        val headers=mapOf("Referer" to ref,"User-Agent" to UA)
-        fun play(rate:String,cdn:String,optional:Boolean=false):JSONObject{
-            val body=(signed+"&cdn="+enc(cdn)+"&rate="+enc(rate)+"&ver=Douyu_223061205&iar=0&ive=0&hevc=0&fa=0").toRequestBody("application/x-www-form-urlencoded".toMediaType())
-            val req=Request.Builder().url("https://www.douyu.com/lapi/live/getH5Play/"+rid).header("User-Agent",UA).header("Referer",ref).post(body).build()
-            return (if(optional)optionalPlay else api12).scopedCall(req).execute().use{response->
-                check(response.isSuccessful){"斗鱼 HTTP "+response.code};JSONObject(readText(response))
-            }
+        return signed
+    }
+    private fun douyuPlay(rid:String,signed:String,rate:String,cdn:String,optional:Boolean=false):JSONObject{
+        require(rid.matches(Regex("[0-9]{1,100}"))&&rate.matches(Regex("[0-9]{1,12}"))&&cdn.matches(Regex("[A-Za-z0-9_-]{0,64}")))
+        val ref="https://www.douyu.com/"+rid
+        val body=(signed+"&cdn="+enc(cdn)+"&rate="+enc(rate)+"&ver=Douyu_223061205&iar=0&ive=0&hevc=0&fa=0").toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val req=Request.Builder().url("https://www.douyu.com/lapi/live/getH5Play/"+rid).header("User-Agent",UA).header("Referer",ref).post(body).build()
+        val result=(if(optional)optionalPlay else api12).scopedCall(req).execute().use{response->
+            check(response.isSuccessful){"斗鱼 HTTP "+response.code}
+            JSONObject(readText(response))
         }
-        val first=play("0","")
-        check(first.optInt("error",-1)==0){first.optString("msg","斗鱼拉流失败")}
-        val initial=first.optJSONObject("data")?:error("斗鱼未返回流地址")
-        val list=mutableListOf<Stream>()
-        fun add(d:JSONObject){
-            val base=d.optString("rtmp_url");val path=d.optString("rtmp_live")
-            if(base.isBlank()||path.isBlank())return
-            val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
-            if(valid(url))list.add(Stream(url,"画质 "+d.optString("rate")+" · "+d.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),headers))
-        }
-        add(initial)
-        val probeDeadline=System.nanoTime()+8_000_000_000L
-        // Limit additional guest requests. The server decides available quality and CDN.
-        for(c in items(initial.optJSONArray("cdnsWithName")).filter{it.optString("cdn").isNotBlank()&&it.optString("cdn")!=initial.optString("rtmp_cdn")}.take(2)){
+        check(result.optInt("error",-1)==0){result.optString("msg","斗鱼拉流失败")}
+        return result.optJSONObject("data")?:error("斗鱼未返回流地址")
+    }
+    private fun douyuStream(rid:String,data:JSONObject):Stream?{
+        val base=data.optString("rtmp_url");val path=data.optString("rtmp_live")
+        if(base.isBlank()||path.isBlank())return null
+        val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
+        return if(valid(url))Stream(url,"画质 "+data.optString("rate")+" · "+data.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),mapOf("Referer" to "https://www.douyu.com/"+rid,"User-Agent" to UA))else null
+    }
+    private fun douyu(r:Room,fresh:Boolean):Resolved{
+        val info=runCatching{douyuInfo(r,fresh)}.getOrNull()
+        val rid=info?.optLong("room_id")?.takeIf{it>0}?.toString()?:r.id
+        if(info!=null&&info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
+        require(rid.all{it.isDigit()}){"斗鱼暂需要数字房间号"}
+        val signed=douyuSignedRequest(rid)
+        val initial=douyuPlay(rid,signed,"0","")
+        val alternatives=DeferredLines.douyu(initial)
+        val title=info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播"
+        // Happy path: do not wait for optional CDN or quality requests.
+        douyuStream(rid,initial)?.let{return Resolved(title,listOf(it),deferred=alternatives)}
+        // If the primary is unusable, bounded alternatives are still tried.
+        for(line in alternatives.take(2)){
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
-            if(list.isNotEmpty()&&System.nanoTime()>=probeDeadline)break
-            runCatching{play(initial.optString("rate","0"),c.optString("cdn"),list.isNotEmpty()).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
+            val stream=runCatching{douyuStream(rid,douyuPlay(rid,signed,line.rate,line.cdn,true))}.getOrNull()?:continue
+            return Resolved(title,listOf(stream),deferred=alternatives.filter{it!=line})
         }
-        for(q in items(initial.optJSONArray("multirates")).filter{it.optString("rate").isNotBlank()&&it.optString("rate")!=initial.optString("rate")}.take(2)){
-            if(Thread.currentThread().isInterrupted)throw InterruptedException()
-            if(list.isNotEmpty()&&System.nanoTime()>=probeDeadline)break
-            runCatching{play(q.optString("rate"),"",list.isNotEmpty()).takeIf{it.optInt("error",-1)==0}?.optJSONObject("data")?.let{add(it)}}
-        }
-        check(list.isNotEmpty()){"斗鱼未发现可用 HTTPS 流"}
-        return Resolved(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播",list.distinctBy{it.url})
+        error("斗鱼未发现可用 HTTPS 流")
+    }
+    fun resolveDeferred(room:Room,line:DeferredLine):Stream{
+        require(room.platform==Platform.DOUYU)
+        val info=douyuInfo(room)
+        val rid=info.optLong("room_id").takeIf{it>0}?.toString()?:room.id
+        if(info.has("show_status"))check(info.optInt("show_status")==1){"主播未开播"}
+        require(rid.all{it.isDigit()})
+        // Sign again on demand, never hold the old signed form or URL in metadata.
+        return douyuStream(rid,douyuPlay(rid,douyuSignedRequest(rid),line.rate,line.cdn))?:error("所选斗鱼线路没有可用 HTTPS 地址")
     }
     internal fun douyinRoom(r:Room,fresh:Boolean=false):JSONObject=roomCache.load("douyin:"+r.id,5000,fresh){
         val ref=r.page()
