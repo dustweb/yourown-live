@@ -430,7 +430,7 @@ internal class DiscoveryController(
             val title=p?.label?:"全部平台"
             val failed=!isLinkQuery()&&(if(p==null)platforms.any{cache.page(it).failure!=null}else cache.page(p).failure!=null)
             chip.text=when{failed->"$title !";count==null->title;else->"$title $count"}
-            chip.contentDescription=if(failed)"$title，接口异常" else title
+            chip.contentDescription=if(failed)"$title，接口异常" else chip.text
         }
         hasMore=!isLinkQuery()&&allNative.size<200&&cache.more(selected)
         controls()

@@ -38,6 +38,8 @@ class OfficialWebActivity:Activity(){
         ui.styleButton(nativeOpen,room!=null)
         nativeHint.visibility=if(room!=null)android.view.View.VISIBLE else android.view.View.GONE
     }
+    @Deprecated("Use the Activity back dispatcher on newer versions")
+    override fun onBackPressed(){finish()}
     override fun finish(){
         if(::platform.isInitialized){
             val data=Intent().putExtra("returnedPlatform",platform.name)
@@ -59,6 +61,7 @@ class OfficialWebActivity:Activity(){
         platform=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()?:run{finish();return}
         if(platform==Platform.DIRECT){finish();return}
         initialFingerprint=SessionCookies.webFingerprint(platform)
+        setResult(RESULT_CANCELED,Intent().putExtra("returnedPlatform",platform.name).putExtra("webSessionChanged",false))
         val initial=intent.getStringExtra("url")?.takeIf{allowed(Uri.parse(it))}?:Discovery.official(platform,"")
         val root=ui.column().apply{setBackgroundColor(MobileUi.bg)}
         val brand=ui.row().apply{setPadding(ui.dp(12),ui.dp(10),ui.dp(12),ui.dp(6))}

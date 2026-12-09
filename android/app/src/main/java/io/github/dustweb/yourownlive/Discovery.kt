@@ -2,6 +2,7 @@ package io.github.dustweb.yourownlive
 
 import org.json.JSONObject
 import org.json.JSONArray
+import org.json.JSONTokener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.Cookie
@@ -13,6 +14,7 @@ object Discovery {
     private const val BILI_RISK="B站搜索触发风控，可在官方网页登录或验证后重试"
     private const val DOUYIN_RISK="抖音搜索需要官方网页登录或验证后重试"
     private val biliAreas=TimedCache<String,List<DiscoveryArea>>(2)
+    private val douyinAreas=TimedCache<String,List<DiscoveryArea>>(2)
     internal fun httpFailure(host:String,code:Int):IllegalStateException=when{
         (host=="api.bilibili.com"||host=="api.live.bilibili.com")&&code in setOf(412,429)->DiscoveryFailure(BILI_RISK)
         (host=="www.douyin.com"||host=="live.douyin.com")&&code in setOf(403,429,461)->DiscoveryFailure(DOUYIN_RISK)
@@ -157,7 +159,7 @@ object Discovery {
             val anchor=owner?.firstText("nickname","nick_name","name").orEmpty()
             val cover=room.objectField("cover")?.optJSONArray("url_list")?.optString(0).orEmpty().ifBlank{owner?.objectField("avatar_thumb")?.optJSONArray("url_list")?.optString(0).orEmpty()}
             val liveStatus=room.firstText("status","live_status")
-            val isLive=when(liveStatus){"4","0","false"->false;else->true}
+            val isLive=when(liveStatus){"4","false","offline"->false;else->true}
             item(Platform.DOUYIN,id,room.firstText("title","room_title").ifBlank{anchor},anchor,cover,room.heat("user_count","user_count_str","total_user"),isLive,room.firstText("category_name","partition_title"))
         }
         if(result.isEmpty()&&list.length()>0&&risk)throw DiscoveryFailure(DOUYIN_RISK)
@@ -224,6 +226,72 @@ object Discovery {
         val list=json.optJSONObject("data")?.optJSONArray("list")?:throw DiscoveryFailure("B站推荐列表格式已变更")
         return array(list).mapNotNull{item(Platform.BILIBILI,it.firstText("roomid","room_id"),it.optString("title"),it.optString("uname"),it.optString("cover"),it.heat("online"),true,it.firstText("area_name","areaName"))}
     }
+    /** The live home SSR categoryData contains partition.id_str/type/title and
+     * sub_partition. Parse bounded JSON only; never execute scripts. Format
+     * independently confirmed in dart_simple_live (ba828e6) and catbus (3577fae).
+     * For this provider DiscoveryArea.parent holds the returned partition type. */
+    internal fun parseDouyinAreas(html:String):List<DiscoveryArea>{
+        if(html.length>4*1024*1024)return emptyList()
+        val marker=Regex("\"categoryData\"\\s*:\\s*(?=\\[)")
+        fun directory(text:String):JSONArray?{
+            for(match in marker.findAll(text).take(8)){
+                val raw=text.substring(match.range.last+1).trimStart()
+                val tree=runCatching{JSONTokener(raw).nextValue() as? JSONArray}.getOrNull()
+                if(tree!=null&&tree.length()>0)return tree
+            }
+            return null
+        }
+        var tree=directory(html)
+        if(tree==null){
+            val scriptMarker="self.__pace_f.push("
+            var offset=0
+            var processed=0
+            while(processed++<128){
+                val at=html.indexOf(scriptMarker,offset)
+                if(at<0)break
+                val start=at+scriptMarker.length
+                val end=html.indexOf("</script>",start).let{if(it<0)html.length else it}
+                offset=start
+                if(end-start>1_500_000)continue
+                val script=html.substring(start,end).trimStart()
+                if(!script.contains("categoryData"))continue
+                val row=runCatching{(JSONTokener(script).nextValue() as? JSONArray)?.opt(1) as? String}.getOrNull()?:continue
+                tree=directory(row)
+                if(tree!=null)break
+            }
+        }
+        val out=ArrayList<DiscoveryArea>()
+        fun walk(nodes:JSONArray?,depth:Int){
+            if(depth>4||out.size>=1000)return
+            for(node in array(nodes)){
+                val p=node.optJSONObject("partition")?:continue
+                val id=p.firstText("id_str","id")
+                val type=p.firstText("type")
+                val name=p.firstText("title").trim().take(80)
+                if(name.isNotBlank()&&id.matches(Regex("[1-9][0-9]{0,20}"))&&type.matches(Regex("[1-9][0-9]{0,2}"))){
+                    out.add(DiscoveryArea(name,type,id))
+                    if(out.size>=1000)return
+                }
+                walk(node.optJSONArray("sub_partition"),depth+1)
+            }
+        }
+        walk(tree,0)
+        return out.distinct().take(1000)
+    }
+    private fun douyinPartitionRooms(page:Int,area:DiscoveryArea?=null):List<DiscoverRoom>{
+        val ref="https://live.douyin.com/"
+        val params=mapOf("aid" to "6383","app_name" to "douyin_web","live_id" to "1","device_platform" to "web","language" to "zh-CN","enter_from" to "web_live","cookie_enabled" to "true","browser_name" to "Chrome","browser_version" to "136.0.0.0","browser_platform" to "Win32","count" to "15","offset" to ((page-1)*15).toString(),"partition" to (area?.id?:"720"),"partition_type" to (area?.parent?:"1"),"req_from" to "2")
+        val query=params.entries.joinToString("&"){LiveResolver.enc(it.key)+"="+LiveResolver.enc(it.value)}
+        val j=LiveResolver.discoveryJson(ref+"webcast/web/partition/detail/room/v2/?"+query+"&a_bogus="+LiveResolver.enc(DouyinSigner.sign(query,LiveResolver.UA)),ref)
+        requireCode(j,"status_code")
+        val list=j.optJSONObject("data")?.optJSONArray("data")?:throw DiscoveryFailure("抖音推荐接口不可用")
+        return array(list).mapNotNull{n->
+            val room=n.optJSONObject("room")?:return@mapNotNull null
+            val id=n.firstText("web_rid").ifBlank{room.firstText("web_rid")}
+            val owner=room.optJSONObject("owner")?:room.optJSONObject("author")
+            item(Platform.DOUYIN,id,room.optString("title"),owner?.optString("nickname").orEmpty(),room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty(),room.heat("user_count","user_count_str","total_user"),room.optInt("status",-1)!=4,room.firstText("category_name","partition_title").ifBlank{area?.name.orEmpty()})
+        }
+    }
     internal fun loadSection(platform:Platform,section:DiscoverySection,page:Int):List<DiscoverRoom>{
         if(platform==Platform.BILIBILI&&section!=DiscoverySection.HOT){
             val directory=biliAreas.load("areas",60*60_000L,accept={it.isNotEmpty()}){
@@ -232,8 +300,14 @@ object Discovery {
             val area=DiscoverySearchPolicy.matchArea(directory,section)
             if(area!=null)return biliAreaRooms(page,area)
         }
-        // Douyin currently has only the existing verified hot partition.
-        // No made-up category ID; exact unmapped categories fall back to search.
+        if(platform==Platform.DOUYIN&&section!=DiscoverySection.HOT){
+            val directory=douyinAreas.load("areas",30*60_000L){
+                parseDouyinAreas(LiveResolver.discoveryDirectoryPage("https://live.douyin.com/"))
+            }
+            val area=DiscoverySearchPolicy.matchArea(directory,section)
+            if(area!=null)return douyinPartitionRooms(page,area).filter{it.live}
+        }
+        // No guessed category ID; only an unmapped name falls back to search.
         return load(platform,section.keywordFor(platform),page).filter{it.live}
     }
     fun load(platform:Platform,keyword:String,page:Int=1):List<DiscoverRoom>{
@@ -282,15 +356,8 @@ object Discovery {
                 }
             }
             Platform.DOUYIN->{
-                val ref="https://live.douyin.com/"
-                if(q.isBlank()){
-                    val params=mapOf("aid" to "6383","app_name" to "douyin_web","live_id" to "1","device_platform" to "web","language" to "zh-CN","enter_from" to "web_live","cookie_enabled" to "true","browser_name" to "Chrome","browser_version" to "136.0.0.0","browser_platform" to "Win32","count" to "15","offset" to ((page-1)*15).toString(),"partition" to "720","partition_type" to "1","req_from" to "2")
-                    val query=params.entries.joinToString("&"){LiveResolver.enc(it.key)+"="+LiveResolver.enc(it.value)}
-                    val j=LiveResolver.discoveryJson(ref+"webcast/web/partition/detail/room/v2/?"+query+"&a_bogus="+LiveResolver.enc(DouyinSigner.sign(query,LiveResolver.UA)),ref)
-                    requireCode(j,"status_code")
-                    val list=j.optJSONObject("data")?.optJSONArray("data")?:error("抖音推荐接口不可用")
-                    array(list).mapNotNull{n->val room=n.optJSONObject("room")?:return@mapNotNull null;item(platform,n.optString("web_rid"),room.optString("title"),room.optJSONObject("owner")?.optString("nickname")?:"",room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty(),room.heat("user_count","user_count_str","total_user"),true,room.firstText("category_name","partition_title"))}
-                }else{
+                if(q.isBlank())douyinPartitionRooms(page)
+                else{
                     val searchRef=official(platform,q)
                     val jar=LiveResolver.client.cookieJar
                     if(!SessionCookies.hasDouyinVisitor()&&listOf("https://live.douyin.com/","https://www.douyin.com/aweme/v1/web/live/search/").none{u->jar.loadForRequest(u.toHttpUrl()).any{it.name=="ttwid"}})

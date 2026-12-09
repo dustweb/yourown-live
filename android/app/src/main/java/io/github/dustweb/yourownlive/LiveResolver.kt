@@ -67,8 +67,15 @@ object LiveResolver {
         val request=discoveryRequest(url,ref)
         return api12.scopedCall(request).execute().use{
             if(!it.isSuccessful)throw Discovery.httpFailure(request.url.host,it.code)
-            val text=readText(it)
-            JSONObject(text)
+            JSONObject(readText(it))
+        }
+    }
+    internal fun discoveryDirectoryPage(url:String):String{
+        val request=discoveryRequest(url,url).newBuilder()
+            .header("Accept","text/html,application/xhtml+xml").build()
+        return api12.scopedCall(request).execute().use{
+            if(!it.isSuccessful)throw Discovery.httpFailure(request.url.host,it.code)
+            readText(it)
         }
     }
     private fun items(a:JSONArray?)=(0 until minOf(a?.length()?:0,200)).mapNotNull{a?.optJSONObject(it)}

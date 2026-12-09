@@ -12,8 +12,8 @@ internal object DiscoverySearchPolicy{
         val names=when(section){
             DiscoverySection.LOL->listOf("英雄联盟")
             DiscoverySection.HONOR->listOf("王者荣耀")
-            DiscoverySection.DOTA->listOf("DOTA2","DOTA 2")
-            DiscoverySection.CS->listOf("CS2","反恐精英2","反恐精英：全球攻势")
+            DiscoverySection.DOTA->listOf("DOTA2","DOTA 2","刀塔2")
+            DiscoverySection.CS->listOf("CS2","反恐精英2","反恐精英：全球攻势","反恐精英")
             DiscoverySection.VALORANT->listOf("无畏契约")
             DiscoverySection.SINGLE->listOf("单机游戏","主机单机","单机")
             DiscoverySection.ENTERTAINMENT->listOf("颜值","娱乐")
