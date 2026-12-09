@@ -19,3 +19,8 @@
 -dontwarn java.beans.**
 -dontwarn java.awt.**
 -dontwarn javax.swing.**
+
+# Persisted enum names and identities must remain stable across R8/AGP upgrades.
+-keep enum io.github.dustweb.yourownlive.ThemeMode { *; }
+-keep enum io.github.dustweb.yourownlive.Platform { *; }
+-keep enum io.github.dustweb.yourownlive.BufferProfile { *; }

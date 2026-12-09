@@ -51,6 +51,9 @@ JDK 17 / SDK 35 / Gradle 8.9。运行：
 - gradle -p android :app:testDebugUnitTest
 - gradle -p android :app:assembleDebug :app:assembleRelease
 - gradle -p android :app:assembleMinified（独立 R8 验证变体）
+- gradle -p android :runtime-smoke:assembleRelease（独立系统反射测试器）
+
+Android 15 运行验证统一由 `.github/workflows/android-smoke.yml` 编排：独立 `:runtime-smoke` 检查 Rhino/Media3 运行时，宿主 `android/ci/ui-smoke.py` 检查界面导航、主题、弹窗和前后台生命周期。旧 AndroidX androidTest 冒烟入口已移除，JVM 单元测试保持不变。
 
 发布签名保持固定，签名材料不提交仓库。正式版须通过 [真机验收清单](RELEASE_CHECKLIST.md)；R8 试验包不能仅因构建成功就自动转正。
 

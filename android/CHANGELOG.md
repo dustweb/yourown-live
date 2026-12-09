@@ -92,3 +92,8 @@ The independent Android 15 emulator smoke workflow runs on ordinary and minified
 
 ### 运行测试分离
 00b9b21 已验证普通和 R8 包编译、测试签名准备、安装、Rhino 沙箱与 Media3 反射。两种包都在旧测试器内部启动 Activity 时停留桌面，未通过界面验收。保留已经通过的独立反射测试；将全部界面导航/主题/弹窗/任务前后台/冷启动检查移至宿主 ADB，由真实系统启动应用，并输出 Activity 启动结果、前台任务和 UI 层级。仍要求两种包分别通过全部反射与 UI 检查，不调整业务代码、压缩或发行签名。
+
+### 合并前清理与持久化枚举保护
+- 提交 3b563a9 的普通 APK、R8 APK、固定签名构建与 Android 15 独立反射/ADB 界面验证均已通过。
+- 删除已被独立运行验证完全替代的 ReleaseSmokeTest.kt、proguard-android-test.pro、4 项 androidTestImplementation 和 AndroidJUnitRunner 声明，仅保留一套设备运行验证入口；原 JVM 回归测试不变。
+- R8 明确保留 ThemeMode、Platform、BufferProfile 三个持久化枚举及其成员，防止未来优化、改名、枚举拆箱或删除成员影响配置兼容性。普通发行包、固定证书、版本号与真实设备验收门禁不变。
