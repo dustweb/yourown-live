@@ -7,9 +7,9 @@ import kotlin.math.pow
  * bounded viewport velocity, in density-independent coordinates.
  * All bullets in a lane share velocity, preventing length-based catch-up. */
 internal object DanmakuMotion{
-    private fun density(value:Float)=value.takeIf{it.isFinite()&&it>0f}?:1f
+    private fun safeDensity(value:Float)=value.takeIf{it.isFinite()&&it>0f}?:1f
     fun speed(width:Int,speedPercent:Int=100,density:Float=1f):Float{
-        val d=density(density)
+        val d=safeDensity(density)
         val dp=width.coerceAtLeast(1)/d
         val baseline=if(dp<=700f)dp/7000f else (0.1f*(dp/700f).pow(.42f)).coerceAtMost(.18f)
         return baseline*d*speedPercent.coerceIn(60,160)/100f
@@ -18,7 +18,7 @@ internal object DanmakuMotion{
     fun canEnter(width:Int,start:Long,textWidth:Float,now:Long,gap:Float,speedPercent:Int=100,density:Float=1f)=x(width,start,now,speedPercent,density)+textWidth<=width-gap
     fun exited(width:Int,start:Long,textWidth:Float,now:Long,speedPercent:Int=100,density:Float=1f)=x(width,start,now,speedPercent,density)+textWidth<=0f
     fun fontScale(width:Int,density:Float):Float{
-        val dp=width.coerceAtLeast(0)/density(density)
+        val dp=width.coerceAtLeast(0)/safeDensity(density)
         return when{
             dp<=0f->1f
             dp<320f->(dp/320f).coerceIn(.8f,1f)

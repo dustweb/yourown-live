@@ -58,6 +58,7 @@ internal class ChatController(
         messages.forEach{m->
             m.paidDeleteId?.let{id->
                 paidHistory.remove(id)
+                paidItems.removeAll{it.second.paid?.id==id}
                 val removed=chatHistory.filter{it.paid?.id==id}.map{it.id}
                 chatHistory.removeAll{it.id in removed}
                 if(::danmakuView.isInitialized)danmakuView.removePaid(id)
