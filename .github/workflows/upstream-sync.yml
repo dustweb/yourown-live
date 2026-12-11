@@ -1,4 +1,4 @@
-name: Sync upstream reference
+name: Review upstream changes
 on:
   schedule:
     - cron: '17 4 * * *'
@@ -8,37 +8,58 @@ on:
     paths:
       - '.github/workflows/upstream-sync.yml'
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: upstream-mirror
+  group: upstream-review
   cancel-in-progress: false
 jobs:
-  mirror:
+  review:
     if: github.repository == 'dustweb/yourown-live' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Mirror upstream main (never execute upstream code)
+          persist-credentials: false
+      - name: Inspect upstream main without importing workflows
         shell: bash
         run: |
-          git fetch --no-tags https://github.com/Gyf0402/yourown-live.git refs/heads/main
-          new="$(git rev-parse FETCH_HEAD)"
-          git fetch --no-tags origin refs/heads/upstream-main
-          old="$(git rev-parse FETCH_HEAD)"
-          if [ "$old" = "$new" ]; then
-            echo "Upstream unchanged: $new" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          set -euo pipefail
+          # The fork's historical upstream-main is a reference baseline only.
+          # Fetch objects, never check out or execute any upstream code.
+          git fetch --no-tags --no-recurse-submodules https://github.com/Gyf0402/yourown-live.git refs/heads/main
+          new="$(git rev-parse --verify FETCH_HEAD^{commit})"
+          git fetch --no-tags --no-recurse-submodules origin refs/heads/upstream-main
+          old="$(git rev-parse --verify FETCH_HEAD^{commit})"
+          mkdir -p upstream-review
+          printf 'baseline=%s\nupstream=%s\n' "$old" "$new" > upstream-review/revisions.txt
+          if git merge-base --is-ancestor "$old" "$new"; then
+            git log --format='%h %cs %s' "$old..$new" -- src/main src/shared crates/livehub-core > upstream-review/core-commits.txt
+          else
+            echo "::warning::Upstream history diverged; inspect the snapshot diff before porting changes."
+            printf 'History diverged: manual review required.\n' > upstream-review/core-commits.txt
           fi
-          git merge-base --is-ancestor "$old" "$new" || { echo "::error::Upstream history diverged; manual review required"; exit 1; }
-          git push origin "$new:refs/heads/upstream-main"
+          git -c core.quotePath=false diff --name-status "$old" "$new" -- src/main src/shared crates/livehub-core > upstream-review/core-files.txt
+          git -c core.quotePath=false diff --name-status "$old" "$new" -- .github/workflows > upstream-review/excluded-workflows.txt
           {
-            echo "## Upstream mirror updated"
-            echo "$old → $new"
-            echo "### Core files requiring Android review"
-            echo '```'
-            git diff --name-status "$old" "$new" -- src/main src/shared crates/livehub-core
-            echo '```'
-            echo "The Android main branch is not changed; port and test protocol changes before merging."
+            echo '## Read-only upstream review'
+            echo "Reference baseline: $old"
+            echo "Observed upstream: $new"
+            echo '### Core files requiring selective Android review'
+            echo '~~~'
+            if [ -s upstream-review/core-files.txt ]; then cat upstream-review/core-files.txt; else echo 'No core file differences.'; fi
+            echo '~~~'
+            echo '### Upstream workflow changes (excluded from synchronization)'
+            echo '~~~'
+            if [ -s upstream-review/excluded-workflows.txt ]; then cat upstream-review/excluded-workflows.txt; else echo 'None.'; fi
+            echo '~~~'
+            echo 'No upstream branch was pushed; Android main, release tags, and signing keys are unchanged. The reference baseline remains fixed until a deliberate review.'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload upstream review report
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-review
+          path: upstream-review/
+          if-no-files-found: error
+          retention-days: 14
