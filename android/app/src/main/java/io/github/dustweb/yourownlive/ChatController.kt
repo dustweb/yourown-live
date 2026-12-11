@@ -33,7 +33,8 @@ internal class ChatController(
     private fun label(s:String,size:Float=14f)=ui.label(s,size).apply{setPadding(dp(3),dp(4),dp(3),dp(4))}
     private val chatInbox=ChatInbox()
     private val chatFlushToken=Any()
-    private data class ChatRow(val id:Long,val user:String,val text:String,val count:Int)
+    private data class ChatRow(val id:Long,val user:String,val text:String,val count:Int,val paid:PaidChatInfo?=null)
+    private val paidHistory=PaidChatHistory()
     private val chatHistory=ArrayDeque<ChatRow>()
     private val deduper=DanmakuDeduper()
     private var chat:ChatSession?=null
@@ -49,11 +50,27 @@ internal class ChatController(
     private lateinit var danmakuView:DanmakuView
     private fun flushChat(ticket:Int){
         if(ticket!=chatGeneration||!chatEnabled||activity.isDestroyed)return
-        val messages=chatInbox.drain(ticket,24).filter{danmakuOptions.accepts(it.text)}
+        val messages=chatInbox.drain(ticket,24).filter{it.paidDeleteId!=null||danmakuOptions.accepts(it.text)}
         if(messages.isEmpty())return
         val now=SystemClock.uptimeMillis()
         val changes=LinkedHashMap<Long,DanmakuDeduper.Entry>()
+        val paidItems=ArrayList<Pair<Long,ChatMessage>>()
         messages.forEach{m->
+            m.paidDeleteId?.let{id->
+                paidHistory.remove(id)
+                val removed=chatHistory.filter{it.paid?.id==id}.map{it.id}
+                chatHistory.removeAll{it.id in removed}
+                if(::danmakuView.isInitialized)removed.forEach{danmakuView.removeMerged(it)}
+                return@forEach
+            }
+            if(m.paid!=null){
+                if(!paidHistory.offer(m,now))return@forEach
+                val entry=deduper.offer(m.text,now,false)
+                chatHistory.addLast(ChatRow(entry.id,m.user,m.text,1,m.paid))
+                while(chatHistory.size>8)chatHistory.removeFirst()
+                paidItems.add(entry.id to m)
+                return@forEach
+            }
             val entry=deduper.offer(m.text,now,danmakuOptions.mergeDuplicates)
             val old=chatHistory.firstOrNull{it.id==entry.id}
             if(old!=null)chatHistory.remove(old)
@@ -65,7 +82,9 @@ internal class ChatController(
         renderHistory()
         if(danmakuOptions.scrolling){
             changes.values.filterNot{it.first}.forEach{danmakuView.updateMerged(it.id,it.copy(text=it.text.take(88)).display())}
-            changes.values.filter{it.first}.takeLast(6).forEach{
+            val paidToDraw=paidItems.takeLast(3)
+            paidToDraw.forEach{(id,m)->danmakuView.enqueue(m.paid!!.label()+" · "+m.text.take(65),id,false,paid=true)}
+            changes.values.filter{it.first}.takeLast(6-paidToDraw.size).forEach{
                 danmakuView.enqueue(it.copy(text=it.text.take(88)).display(),it.id,danmakuOptions.mergeDuplicates)
             }
         }
@@ -74,8 +93,8 @@ internal class ChatController(
         if(!::chatText.isInitialized)return
         chatText.removeAllViews()
         chatHistory.forEach{entry->
-            val text=(if(entry.user.isBlank())"" else entry.user+"：")+entry.text+(if(entry.count>1)" ×"+if(entry.count>=9999)"9999+" else entry.count.toString() else "")
-            val row=ui.label(text,13f,MobileUi.muted).apply{
+            val text=(entry.paid?.let{"["+it.label()+"] "}?:"")+(if(entry.user.isBlank())"" else entry.user+"：")+entry.text+(if(entry.count>1)" ×"+if(entry.count>=9999)"9999+" else entry.count.toString() else "")
+            val row=ui.label(text,13f,if(entry.paid!=null)MobileUi.amber else MobileUi.muted).apply{
                 maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
                 setPadding(dp(4),dp(4),dp(4),dp(4));isClickable=true;isFocusable=true
                 setOnClickListener{chatMenu(entry.text)}
@@ -107,10 +126,26 @@ internal class ChatController(
     }
     fun buildCard():LinearLayout{
         chatBox=ui.card(12).apply{visibility=View.GONE}
-        chatBox.addView(ui.label("实时弹幕",16f,MobileUi.text,true));chatBox.addView(ui.gap(6))
+        val heading=ui.row()
+        heading.addView(ui.label("实时弹幕",16f,MobileUi.text,true),LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(ui.button("醒目留言",compact=true){showPaidHistory()})
+        chatBox.addView(heading);chatBox.addView(ui.gap(6))
         chatStatus=ui.label("连接状态",11f,MobileUi.accent);chatText=ui.column()
         chatBox.addView(chatStatus);chatBox.addView(ui.gap(8));chatBox.addView(chatText)
         return chatBox
+    }
+    fun showPaidHistory(){
+        val snapshot=paidHistory.snapshot()
+        ui.sheet("本场醒目留言（接收记录）"){body,_->
+            body.addView(ui.label("仅保存当前弹幕会话收到的记录，最多50条；不包含付费或发送操作。",12f,MobileUi.muted))
+            if(snapshot.isEmpty())body.addView(ui.label("暂无收到的醒目留言",14f,MobileUi.text))
+            snapshot.forEach{m->
+                val card=ui.column().apply{background=ui.shape(MobileUi.raised,12);setPadding(dp(10),dp(8),dp(10),dp(8))}
+                card.addView(ui.label(m.paid?.label().orEmpty(),13f,MobileUi.amber,true))
+                card.addView(ui.label(m.user.ifBlank{"匿名"}+"："+m.text,14f,MobileUi.text))
+                body.addView(ui.gap(6));body.addView(card)
+            }
+        }
     }
     fun applyVisibility(full:Boolean,live:Boolean,pip:Boolean){
         if(::chatBox.isInitialized)chatBox.visibility=if(!full&&live&&chatEnabled)View.VISIBLE else View.GONE
@@ -126,7 +161,7 @@ internal class ChatController(
         danmakuOptions=danmakuOptions.copy(blocked=value.take(2048))
         prefs.edit().putString("chatBlocked",danmakuOptions.blocked).apply()
         updateOptions()
-        chatHistory.removeAll{!danmakuOptions.accepts(it.text)};renderHistory()
+        chatHistory.removeAll{!danmakuOptions.accepts(it.text)};paidHistory.removeBlocked(danmakuOptions::accepts);renderHistory()
         onSettingsChanged()
     }
     private fun updateOptions(){
@@ -163,7 +198,7 @@ internal class ChatController(
     }
     private fun clearChat(){
         ++chatGeneration;chat?.close();chat=null
-        chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();deduper.clear();renderHistory();if(::danmakuView.isInitialized)danmakuView.clearMessages()
+        chatHandler.removeCallbacksAndMessages(chatFlushToken);chatInbox.reset(chatGeneration);chatHistory.clear();paidHistory.clear();deduper.clear();renderHistory();if(::danmakuView.isInitialized)danmakuView.clearMessages()
     }
     fun stopChat(clearResume:Boolean=true){
         if(clearResume)chatResumeRoom=null
@@ -224,7 +259,7 @@ internal class ChatController(
             danmakuOptions=DanmakuOptions(scroll.isChecked,size.progress+12,alpha.progress+20,area.progress+25,block.text.toString().take(2048),speed.progress+60,density.progress+25,merge.isChecked,strokeValues[stroke.selectedItemPosition.coerceIn(0,2)])
             prefs.edit().putBoolean("scrolling",danmakuOptions.scrolling).putInt("chatFont",danmakuOptions.fontSp).putInt("chatAlpha",danmakuOptions.opacity).putInt("chatArea",danmakuOptions.area).putString("chatBlocked",danmakuOptions.blocked).putInt("chatSpeed",danmakuOptions.speedPercent).putInt("chatDensity",danmakuOptions.density).putBoolean("chatMerge",danmakuOptions.mergeDuplicates).putFloat("chatStroke",danmakuOptions.strokeWidthDp).apply()
             updateOptions()
-            chatHistory.removeAll{!danmakuOptions.accepts(it.text)};renderHistory()
+            chatHistory.removeAll{!danmakuOptions.accepts(it.text)};paidHistory.removeBlocked(danmakuOptions::accepts);renderHistory()
             onSettingsChanged()
         }.setNegativeButton("取消",null).show()
     }

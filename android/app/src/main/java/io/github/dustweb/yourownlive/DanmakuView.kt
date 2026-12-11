@@ -16,7 +16,7 @@ data class DanmakuOptions(val scrolling:Boolean=true,val fontSp:Int=18,val opaci
 class DanmakuView(context:Context):View(context){
     var options=DanmakuOptions()
         set(value){field=value;configurePaint();clearMessages()}
-    private data class Item(var text:String,val lane:Int,val start:Long,val width:Float,val mergeId:Long?)
+    private data class Item(var text:String,val lane:Int,val start:Long,val width:Float,val mergeId:Long?,val paid:Boolean)
     private val items=ArrayList<Item>(48)
     private val newest=arrayOfNulls<Item>(12)
     private val fill=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -63,7 +63,7 @@ class DanmakuView(context:Context):View(context){
     }
     override fun onWindowVisibilityChanged(visibility:Int){super.onWindowVisibilityChanged(visibility);if(isAttachedToWindow){if(visibility!=VISIBLE)clearMessages()else schedule()}}
     fun clearMessages(){items.clear();newest.fill(null);lastLane=0;stopFrames();invalidate()}
-    fun enqueue(text:String,mergeId:Long?=null,reserveCount:Boolean=false){
+    fun enqueue(text:String,mergeId:Long?=null,reserveCount:Boolean=false,paid:Boolean=false){
         if(!options.scrolling||width<=0||height<=0||!isAttachedToWindow||!isShown||!options.accepts(text))return
         val now=SystemClock.uptimeMillis()
         if(items.size>=DanmakuMotion.maxItems(options.density))return
@@ -75,8 +75,12 @@ class DanmakuView(context:Context):View(context){
         if(lane<0)return
         val value=text.take(100);lastLane=(lane+1)%lanes
         val reserved=if(reserveCount)value+" ×9999+" else value
-        val item=Item(value,lane,now,fill.measureText(reserved),mergeId)
+        val item=Item(value,lane,now,fill.measureText(reserved),mergeId,paid)
         newest[lane]=item;items.add(item);schedule()
+    }
+    fun removeMerged(id:Long){
+        items.removeAll{item->if(item.mergeId==id){if(newest[item.lane]===item)newest[item.lane]=items.lastOrNull{it!==item&&it.lane==item.lane};true}else false}
+        invalidate()
     }
     fun updateMerged(id:Long,text:String){
         val item=items.firstOrNull{it.mergeId==id}?:return
@@ -94,6 +98,8 @@ class DanmakuView(context:Context):View(context){
                 iter.remove();if(newest[item.lane]===item)newest[item.lane]=null;continue
             }
             val x=DanmakuMotion.x(width,item.start,now,options.speedPercent);val y=fill.textSize*(1.25f+item.lane*DanmakuMotion.laneSpacing(options.density))
+            fill.color=if(item.paid)0xffffd27a.toInt() else Color.WHITE
+            fill.alpha=outline.alpha
             canvas.drawText(item.text,x,y,outline);canvas.drawText(item.text,x,y,fill)
         }
         if(items.isEmpty())stopFrames()

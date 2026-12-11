@@ -401,6 +401,7 @@ class MainActivity:ComponentActivity(){
             a("双屏",R.drawable.ic_nav_live){openDual()},
             a("语音模式",R.drawable.ic_volume){toggleVoice()},
             a("弹幕设置",R.drawable.ic_chat){chatController.danmakuSettings()},
+            a("醒目留言记录",R.drawable.ic_chat){chatController.showPaidHistory()},
             a("定时关闭",R.drawable.ic_more){sleepTimerMenu()},
             a("画面比例："+aspectMode.label,R.drawable.ic_expand){playerOverlay.cycleAspectMode()},
             a("播放诊断",R.drawable.ic_quality){diagnostics()},

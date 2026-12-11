@@ -8,7 +8,7 @@ import java.io.ByteArrayInputStream
 import java.util.zip.InflaterInputStream
 
 // Protocol layout follows the upstream MIT-licensed danmaku-manager.ts.
-data class ChatMessage(val user:String,val text:String)
+data class ChatMessage(val user:String,val text:String,val paid:PaidChatInfo?=null,val paidDeleteId:String?=null)
 
 object ChatCodec {
     private const val LIMIT=2*1024*1024
@@ -16,6 +16,16 @@ object ChatCodec {
         val body=(text+"\u0000").toByteArray(Charsets.UTF_8)
         return ByteBuffer.allocate(12+body.size).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(body.size+8).putInt(body.size+8).putShort(689.toShort()).putShort(0.toShort()).put(body).array()
+    }
+    /** STT escapes are decoded exactly once at each nesting level. */
+    internal fun unescapeStt(value:String)=Regex("@([AS])").replace(value){if(it.groupValues[1]=="S")"/" else "@"}
+    internal fun stt(value:String):Map<String,String> =value.split('/').mapNotNull{
+        val at=it.indexOf("@=");if(at<=0)null else unescapeStt(it.substring(0,at)) to unescapeStt(it.substring(at+2))
+    }.toMap()
+    private fun paid(platform:Platform,id:String?,price:String?,fen:Boolean,user:String,text:String):ChatMessage?{
+        val content=text.replace(Regex("[\\r\\n\\t]+")," ").trim().take(180)
+        if(content.isBlank())return null
+        return ChatMessage(user.trim().take(40),content,PaidChatInfo(PaidChatInfo.identifier(platform,id),PaidChatInfo.amount(price,fen)))
     }
     fun douyu(bytes:ByteArray):List<ChatMessage>{
         if(bytes.size>LIMIT)return emptyList()
@@ -26,10 +36,30 @@ object ChatCodec {
             if(len<9||len!=repeated||len>bytes.size-start-4)break
             val text=String(bytes,start+12,len-9,Charsets.UTF_8)
             b.position(start+4+len)
-            val fields=text.split('/').mapNotNull{v->val k=v.indexOf("@=");if(k<0)null else v.substring(0,k) to v.substring(k+2).replace("@S","/").replace("@A","@")}.toMap()
-            if(fields["type"] in setOf("chatmsg","comm_chatmsg")){
-                val content=fields["txt"]?:fields["content"]?:""
-                if(content.isNotBlank())out.add(ChatMessage(fields["nn"]?:"",content))
+            val fields=stt(text)
+            when(fields["type"]){
+                "chatmsg"->{
+                    val content=fields["txt"]?:fields["content"]?:""
+                    if(content.isNotBlank())out.add(ChatMessage(fields["nn"]?:"",content))
+                }
+                "comm_chatmsg"->{
+                    val nested=stt(fields["chatmsg"].orEmpty())
+                    paid(Platform.DOUYU,fields["cid"]?:nested["cid"]?:fields["id"],
+                        fields["cprice"]?:fields["price"]?:nested["cprice"],true,
+                        nested["nn"]?:fields["nn"].orEmpty(),
+                        nested["txt"]?:nested["content"]?:fields["txt"]?:fields["content"].orEmpty())?.let(out::add)
+                }
+                "voice_trlt"->{
+                    val raw=fields["list"].orEmpty()
+                    val elements=raw.split('/').filter{it.isNotBlank()}.take(50).map(::unescapeStt)
+                    val entries=if(elements.any{it.contains("@=")&&it.contains("/")})elements.map(::stt)
+                        else if(raw.contains("@="))listOf(stt(raw))else emptyList()
+                    for(entry in entries){
+                        if(out.size>=200)break
+                        paid(Platform.DOUYU,entry["id"]?:entry["chatId"]?:entry["cid"],entry["realPrice"]?:entry["price"],true,
+                            entry["un"]?:entry["nn"].orEmpty(),entry["content"]?:entry["txt"].orEmpty())?.let(out::add)
+                    }
+                }
             }
         }
         return out
@@ -73,10 +103,16 @@ object ChatCodec {
                         val info=json.optJSONArray("info")?:return@runCatching
                         val text=info.optString(1)
                         if(text.isNotBlank())out.add(ChatMessage(info.optJSONArray(2)?.optString(1)?:"",text))
-                    }else if(cmd.startsWith("SUPER_CHAT_MESSAGE")){
+                    }else if(cmd=="SUPER_CHAT_MESSAGE"||cmd=="SUPER_CHAT_MESSAGE_JPN"){
                         val obj=json.optJSONObject("data")?:return@runCatching
-                        val text=obj.optString("message")
-                        if(text.isNotBlank())out.add(ChatMessage(obj.optJSONObject("user_info")?.optString("uname")?:"",text))
+                        paid(Platform.BILIBILI,obj.optString("id"),obj.optString("price"),false,
+                            obj.optJSONObject("user_info")?.optString("uname").orEmpty(),obj.optString("message"))?.let(out::add)
+                    }else if(cmd=="SUPER_CHAT_MESSAGE_DELETE"){
+                        val ids=json.optJSONObject("data")?.optJSONArray("ids")?:return@runCatching
+                        for(i in 0 until minOf(ids.length(),50,200-out.size)){
+                            val id=PaidChatInfo.identifier(Platform.BILIBILI,ids.optString(i))?:continue
+                            out.add(ChatMessage("","",paidDeleteId=id))
+                        }
                     }
                 }
             }
@@ -119,7 +155,8 @@ object ChatCodec {
                 4->{b.float;null};5->{b.double;null}
                 6->take(b.get().toInt() and 255).toString(Charsets.UTF_8)
                 7->take(b.int).toString(Charsets.UTF_8)
-                8,9->{val n=count(2048);repeat(if(type==8)n*2 else n){val (t,_)=h();read(t,depth+1)};null}
+                8->{val n=count(2048);repeat(n*2){val (t,_)=h();read(t,depth+1)};null}
+                9->{val n=count(2048);List(n){val (t,_)=h();read(t,depth+1)}}
                 10->map(depth+1,true)
                 13->{val (t,_)=h();require(t==0);take(count(LIMIT))}
                 else->error("Unsupported Tars field")
@@ -136,18 +173,47 @@ object ChatCodec {
             return out
         }
     }
+    /** Upstream URI 2001314 message-board panel. Only structurally valid
+     * provider messages are considered paid; ordinary headline strings are not. */
+    private fun huyaPanel(payload:Map<Int,Any?>):List<ChatMessage>{
+        val entries=payload[1] as? List<*>?:return emptyList()
+        return entries.take(50).mapNotNull{raw->
+            val item=raw as? Map<*,*>?:return@mapNotNull null
+            val user=item[0] as? Map<*,*>
+            val amount=PaidChatInfo.amount((item[2] as? Number)?.toString(),false)
+                ?:PaidChatInfo.amount((item[12] as? Number)?.toString(),true)
+            val id=PaidChatInfo.identifier(Platform.HUYA,(item[9] as? Number)?.toString())
+            val text=(item[1] as? String)?.trim()?.take(180).orEmpty()
+            if(text.isBlank())null else ChatMessage((user?.get(1) as? String?:user?.get(2) as? String).orEmpty().take(40),text,PaidChatInfo(id,amount))
+        }
+    }
     fun huya(bytes:ByteArray):List<ChatMessage>{
-        return runCatching{
+        val out=ArrayList<ChatMessage>()
+        var remaining=LIMIT
+        fun decode(uri:Long?,raw:ByteArray?,compressed:Boolean){
+            if(uri !in setOf(1400L,2001314L)||raw==null||raw.isEmpty()||out.size>=200||remaining<=0)return
+            val payload=if(compressed)runCatching{inflate(raw)}.getOrNull()?:return else raw
+            if(payload.size>remaining)return
+            remaining-=payload.size
+            val notice=runCatching{Tars(payload).map()}.getOrNull()?:return
+            if(uri==2001314L){
+                out.addAll(huyaPanel(notice).take(200-out.size));return
+            }
+            val text=notice[3] as? String?:return
+            val nick=(notice[0] as? Map<*,*>)?.get(2) as? String?:""
+            if(text.isNotBlank()&&nick!="系统消息")out.add(ChatMessage(nick,text))
+        }
+        runCatching{
             val command=Tars(bytes).map()
             if(command[0] !in setOf(7L,22L))return emptyList()
             val push=Tars(command[1] as? ByteArray?:return emptyList()).map()
-            if(push[1]!=1400L)return emptyList()
-            val raw=push[2] as? ByteArray?:return emptyList()
-            val payload=if(push[4]==1L)inflate(raw)else raw
-            val notice=Tars(payload).map()
-            val text=notice[3] as? String?:return emptyList()
-            val nick=(notice[0] as? Map<*,*>)?.get(2) as? String?:""
-            if(text.isBlank()||nick=="系统消息")emptyList()else listOf(ChatMessage(nick,text))
-        }.getOrDefault(emptyList())
+            if(command[0]==22L&&push[1] is List<*>){
+                for(raw in (push[1] as List<*>).take(200)){
+                    val item=raw as? Map<*,*>?:continue
+                    decode(item[0] as? Long,item[1] as? ByteArray,false)
+                }
+            }else decode(push[1] as? Long,push[2] as? ByteArray,push[4]==1L||push[3]==1L)
+        }
+        return out
     }
 }
