@@ -11,7 +11,7 @@ data class PaidChatInfo(val id:String?,val amountFen:Long?){
         internal fun identifier(platform:Platform,raw:String?):String?=
             raw?.trim()?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{1,100}"))}?.let{platform.name+":"+it}
         internal fun amount(raw:String?,fen:Boolean):Long?=runCatching{
-            val input=raw?.trim()?.takeIf{it.length in 1..24&&it.matches(Regex("[0-9]+(?:\\.[0-9]{1,2})?"))}?:return null
+            val input=raw?.trim()?.takeIf{it.length in 1..24&&it.matches(Regex("[0-9]+(?:\\.[0-9]{1,2})?"))}?:return@runCatching null
             val decimal=BigDecimal(input).let{if(fen)it else it.movePointRight(2)}
             decimal.setScale(0,RoundingMode.UNNECESSARY).longValueExact().takeIf{it in 1..100_000_000L}
         }.getOrNull()
@@ -25,7 +25,6 @@ internal class PaidChatHistory(private val limit:Int=50){
     init{require(limit in 1..100)}
     private val entries=LinkedHashMap<String,ChatMessage>()
     private val deleted=LinkedHashSet<String>()
-    private var serial=0L
     private fun key(m:ChatMessage,now:Long)=m.paid?.id?:run{
         val payload=m.user+"\u0000"+m.text+"\u0000"+m.paid?.amountFen+"\u0000"+(now/5000)
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))

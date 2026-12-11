@@ -22,4 +22,19 @@ class DanmakuMotionTest{
         assertEquals(12,DanmakuMotion.maxItems(25))
         assertTrue(DanmakuMotion.gap(20f,25)>DanmakuMotion.gap(20f,100))
     }
+    @Test fun wideViewportSpeedAndFontScaleAreBoundedInDp(){
+        assertEquals(.1f,DanmakuMotion.speed(700),.0001f)
+        assertEquals(DanmakuMotion.speed(700)*3,DanmakuMotion.speed(2100,density=3f),.0001f)
+        assertTrue(DanmakuMotion.speed(1400)<.2f)
+        assertTrue(DanmakuMotion.speed(100000)<=.18f)
+        assertEquals(1f,DanmakuMotion.fontScale(1080,3f),.0001f)
+        assertTrue(DanmakuMotion.fontScale(2400,2f)>1f)
+        assertTrue(DanmakuMotion.fontScale(100000,1f)<=1.45f)
+    }
+    @Test fun resizePreservesProgressAndLaneSpacingOrDrops(){
+        assertEquals(400f,DanmakuMotion.resizedX(200f,400,800,1.2f,120f,null,20f)!!,.001f)
+        assertEquals(520f,DanmakuMotion.resizedX(200f,400,800,1.2f,120f,500f,20f)!!,.001f)
+        assertNull(DanmakuMotion.resizedX(200f,400,800,1.2f,120f,790f,20f))
+        assertNull(DanmakuMotion.resizedX(-200f,400,800,1.2f,120f,null,20f))
+    }
 }

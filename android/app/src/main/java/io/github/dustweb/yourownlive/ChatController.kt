@@ -60,7 +60,7 @@ internal class ChatController(
                 paidHistory.remove(id)
                 val removed=chatHistory.filter{it.paid?.id==id}.map{it.id}
                 chatHistory.removeAll{it.id in removed}
-                if(::danmakuView.isInitialized)removed.forEach{danmakuView.removeMerged(it)}
+                if(::danmakuView.isInitialized)danmakuView.removePaid(id)
                 return@forEach
             }
             if(m.paid!=null){
@@ -83,7 +83,7 @@ internal class ChatController(
         if(danmakuOptions.scrolling){
             changes.values.filterNot{it.first}.forEach{danmakuView.updateMerged(it.id,it.copy(text=it.text.take(88)).display())}
             val paidToDraw=paidItems.takeLast(3)
-            paidToDraw.forEach{(id,m)->danmakuView.enqueue(m.paid!!.label()+" · "+m.text.take(65),id,false,paid=true)}
+            paidToDraw.forEach{(id,m)->danmakuView.enqueue(m.paid!!.label()+" · "+m.text.take(65),id,false,paid=true,paidId=m.paid.id)}
             changes.values.filter{it.first}.takeLast(6-paidToDraw.size).forEach{
                 danmakuView.enqueue(it.copy(text=it.text.take(88)).display(),it.id,danmakuOptions.mergeDuplicates)
             }
