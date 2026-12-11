@@ -79,5 +79,31 @@ class VerifiedSearchInputTest(unittest.TestCase):
                 ui.enter_verified_search(self.URL)
 
 
+class VerifiedUpgradeInputTest(unittest.TestCase):
+    def test_transposed_room_number_recovers_before_submission(self):
+        focus = unittest.mock.Mock()
+        editor = unittest.mock.Mock(return_value=ET.Element("node", {"text": "897654321"}))
+        matches = unittest.mock.Mock(side_effect=[False, True])
+        with patch.object(ui, "adb") as adb, patch.object(ui.time, "sleep"), patch.object(ui, "log"):
+            ui.enter_verified_fixture("987654321", focus, editor, matches)
+        self.assertEqual(focus.call_count, 2)
+        self.assertEqual(matches.call_args_list, [unittest.mock.call("987654321")] * 2)
+        self.assertEqual("".join(c.args[-1] for c in adb.call_args_list[3:]), "987654321")
+        self.assertEqual(adb.call_count, 12)
+
+    def test_no_retry_after_second_mismatch(self):
+        with patch.object(ui, "adb"), patch.object(ui.time, "sleep"), patch.object(ui, "log"):
+            with self.assertRaisesRegex(AssertionError, "bounded retry"):
+                ui.enter_verified_fixture("UpgradeAlias", lambda: None,
+                    lambda: ET.Element("node"), lambda _: False)
+
+    def test_reject_non_fixture_input(self):
+        with patch.object(ui, "adb") as adb:
+            with self.assertRaises(ValueError):
+                ui.enter_verified_fixture("unsafe; text", lambda: None,
+                    lambda: ET.Element("node"), lambda _: False)
+        adb.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

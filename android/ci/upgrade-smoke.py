@@ -22,26 +22,41 @@ HISTORY = "UpgradeHistorySmoke"
 BASELINES = {"rc08": ("1.0.0-rc08", 10007), "rc09": ("1.0.0-rc09", 10008), "1.0.3": ("1.0.3", 10012), "1.2.0": ("1.2.0", 10015), "1.3.2": ("1.3.2", 10018), "1.3.3": ("1.3.3", 10019)}
 
 
+def editor(index):
+    nodes = [n for n in ui.tree().iter("node")
+             if n.get("package") == ui.PACKAGE
+             and n.get("class") == "android.widget.EditText"
+             and n.get("enabled") == "true"]
+    if not 0 <= index < len(nodes):
+        raise AssertionError(f"Missing editor {index}; found {len(nodes)}")
+    return nodes[index]
+
+
 def tap_editor(index):
-    end = time.monotonic() + ui.TIMEOUT
-    last = ""
-    while time.monotonic() < end:
-        try:
-            editors = [n for n in ui.tree().iter("node")
-                       if n.get("package") == ui.PACKAGE
-                       and n.get("class") == "android.widget.EditText"]
-            if len(editors) > index:
-                match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", editors[index].get("bounds", ""))
-                if match:
-                    x1, y1, x2, y2 = map(int, match.groups())
-                    if x2 > x1 and y2 > y1:
-                        ui.adb("shell", "input", "tap", str((x1 + x2)//2), str((y1 + y2)//2))
-                        return
-            last = f"Found {len(editors)} editors"
-        except Exception as exc:
-            last = repr(exc)
+    node = editor(index)
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        raise AssertionError(f"Invalid editor {index} bounds")
+    x1, y1, x2, y2 = map(int, match.groups())
+    if x2 <= x1 or y2 <= y1:
+        raise AssertionError(f"Editor {index} has no visible bounds")
+    ui.adb("shell", "input", "tap", str((x1 + x2)//2), str((y1 + y2)//2))
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if editor(index).get("focused") == "true":
+            return
         time.sleep(.25)
-    raise AssertionError(f"Missing editor {index}: {last}")
+    raise AssertionError(f"Editor {index} did not receive focus")
+
+
+def editor_matches(index, value):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        node = editor(index)
+        if node.get("focused") == "true" and node.get("text") == value:
+            return True
+        time.sleep(.25)
+    return False
 
 
 def hide_ime_if_visible():
@@ -51,9 +66,11 @@ def hide_ime_if_visible():
 
 
 def enter(index, text):
-    tap_editor(index)
-    ui.adb("shell", "input", "text", text)
-    ui.require_text(text)
+    # The exact intended EditText must contain the fixture, not a matching
+    # label elsewhere on the screen. Recover only before saving the fixture.
+    ui.enter_verified_fixture(text, lambda: tap_editor(index),
+                              lambda: editor(index),
+                              lambda value: editor_matches(index, value))
     hide_ime_if_visible()
 
 

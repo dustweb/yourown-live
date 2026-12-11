@@ -196,32 +196,32 @@ def search_input_matches(value, timeout=6):
     return False
 
 
-def enter_verified_search(value):
-    """Only inject known ASCII test fixtures, then verify actual editor text.
-
-    ADB key delivery can transpose letters on a busy emulator. Retry the
-    input operation once, not the search outcome or any business assertion.
+def enter_verified_fixture(value, focus, editor, matches):
+    """Inject only synthetic ASCII fixtures through the real UI.
+    The sole recovery is a bounded input retry before submitting any data.
+    No application assertion or persistence check is retried or bypassed.
     """
     if not re.fullmatch(r"[A-Za-z0-9:/._-]{1,160}", value):
-        raise ValueError("Unsupported discovery test fixture")
-    focus_search_editor()
+        raise ValueError("Unsupported synthetic test fixture")
+    focus()
     adb("shell", "input", "text", value)
-    if search_input_matches(value):
+    if matches(value):
         return
-
-    # Observed failure: https:// became hptts://. Record the actual editor
-    # value (synthetic test fixture only), and replace it before submission.
-    observed = search_editor().get("text", "")
-    log("RECOVER synthetic search input mismatch: " + repr(observed))
-    focus_search_editor()
+    observed = editor().get("text", "")
+    log("RECOVER synthetic editor input mismatch: " + repr(observed))
+    focus()
     adb("shell", "input", "keycombination", "113", "29")  # Ctrl+A
     adb("shell", "input", "keyevent", "KEYCODE_DEL")
     for char in value:
         adb("shell", "input", "text", char)
         time.sleep(.045)
-    if not search_input_matches(value):
-        raise AssertionError("ADB search input remains incorrect after bounded retry")
-    log("PASS exact search fixture restored")
+    if not matches(value):
+        raise AssertionError("ADB editor input remains incorrect after bounded retry")
+    log("PASS exact synthetic fixture restored")
+
+
+def enter_verified_search(value):
+    enter_verified_fixture(value, focus_search_editor, search_editor, search_input_matches)
 
 
 def tab(value):
