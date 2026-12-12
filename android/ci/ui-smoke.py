@@ -301,6 +301,70 @@ def search_smoke():
     log("PASS discoveryDirectRoomAndHistory")
 
 
+
+def node_bounds(node):
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        raise AssertionError("Missing view bounds: " + repr(node.attrib))
+    return tuple(map(int, match.groups()))
+
+
+def tap_dual_picture(role, status):
+    role_node = await_node(role)
+    status_node = await_node(status)
+    left, _, right, top = node_bounds(role_node)
+    _, bottom, _, _ = node_bounds(status_node)
+    if right <= left or bottom <= top + 20:
+        raise AssertionError("No tappable video between the role and status")
+    # Upper third of picture, outside any bottom playback controls.
+    adb("shell", "input", "tap", str((left + right) // 2), str(top + (bottom - top) // 3))
+
+
+def dual_wide_promotion_smoke():
+    """Exercise the real tap and original controls without resolving a live room."""
+    density = adb("shell", "wm", "density")
+    override = re.search(r"Override density:\s*(\d+)", density)
+    primary = lambda n: f"主屏 · 第 {n} 路"
+    secondary = lambda n: f"副屏 · 第 {n} 路 · 点击切为主屏"
+    status = lambda n: f"第 {n} 路 · 点击放大"
+    try:
+        # The Pixel 6 profile is >1080 px wide; 200 dpi enables the 720 dp UI.
+        adb("shell", "wm", "density", "200")
+        tab("播放")
+        tap("更多")
+        tap("双屏")
+        require_text("双屏观看")
+        require_text(primary(1))
+        require_text(secondary(2))
+        tap("静音")
+        if len(matching(tree(), "发声")) != 2:
+            raise AssertionError("Both panes should start this check muted")
+        tap_dual_picture(primary(1), status(1))
+        require_text(primary(1))
+        tap_dual_picture(secondary(2), status(2))
+        require_text(primary(2))
+        require_text(secondary(1))
+        view = tree()
+        main_x = node_bounds(matching(view, primary(2))[0])[0]
+        sub_x = node_bounds(matching(view, secondary(1))[0])[0]
+        if main_x >= sub_x or len(matching(view, "发声")) != 2:
+            raise AssertionError("Panes did not reorder, or mute ownership changed")
+        tap("交换主副屏")
+        require_text(primary(1))
+        tap("放大")
+        require_text("恢复双屏")
+        gone(secondary(2))
+        tap("恢复双屏")
+        require_text(secondary(2))
+        if len(matching(tree(), "发声")) != 2:
+            raise AssertionError("Muted panes should stay muted after focus restoration")
+        tap("‹ 返回")
+        require_text("更多")
+        log("PASS wideDualPanePromotionAndMute")
+    finally:
+        adb("shell", "wm", "density", override.group(1) if override else "reset")
+
+
 def main():
     RESULTS.mkdir(exist_ok=True)
     adb("shell", "input", "keyevent", "82")
@@ -326,6 +390,8 @@ def main():
     require_text("粘贴")
     tap("关闭", "content-desc")
     gone("粘贴")
+    log("STEP wide dual-pane promotion")
+    dual_wide_promotion_smoke()
     log("STEP settings and themes")
     tab("设置")
     require_text("主题")

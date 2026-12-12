@@ -48,7 +48,7 @@ class DualActivity:Activity(){
     private lateinit var collapse:Button
     private data class Pane(
         val wrap:LinearLayout,val input:EditText,val select:Spinner,val status:TextView,
-        val video:PlayerView,val listen:Button,val expand:Button,val aspectAction:Button,
+        val video:PlayerView,val wideRole:TextView,val listen:Button,val expand:Button,val aspectAction:Button,
         var aspect:VideoAspectMode=VideoAspectMode.FIT,
         var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,
         var result:Resolved?=null,var line:Int=0,var room:Room?=null,
@@ -84,6 +84,8 @@ class DualActivity:Activity(){
             row.addView(ui.button("播放",primary=true,compact=true){open(i)})
             wrap.addView(row);wrap.addView(ui.gap(6))
             val video=PlayerView(this).apply{useController=true;keepScreenOn=false;setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)}
+            val wideRole=ui.label("",12f,MobileUi.text,true).apply{visibility=View.GONE}
+            wrap.addView(wideRole,LinearLayout.LayoutParams(-1,-2))
             wrap.addView(video,LinearLayout.LayoutParams(-1,0,1f));wrap.addView(ui.gap(5))
             val status=ui.label("第 "+(i+1)+" 路 · 点击放大",12f,MobileUi.muted).apply{maxLines=2;setOnClickListener{focus(if(expanded==i)-1 else i)}}
             wrap.addView(status,LinearLayout.LayoutParams(-1,-2));wrap.addView(ui.gap(4))
@@ -99,15 +101,19 @@ class DualActivity:Activity(){
             val aspect=ui.button("画面：适应画面",compact=true){cycleAspect(i)}
             ui.addWeight(extra,aspect);wrap.addView(extra)
             paneContainer.addView(wrap)
-            panes.add(Pane(wrap,input,select,status,video,listen,expand,aspect))
+            panes.add(Pane(wrap,input,select,status,video,wideRole,listen,expand,aspect))
         }
         setContentView(root);ScreenInsets.bind(this,root);layoutPanes()
         val p=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()
         val id=intent.getStringExtra("id").orEmpty()
         if(p!=null&&id.isNotBlank()){panes[0].select.setSelection(p.ordinal);panes[0].input.setText(id);open(0)}
     }
-    private fun layoutPanes(){
-        val horizontal=expanded<0&&resources.configuration.screenWidthDp>=720
+    private fun isWideDual()=expanded<0&&resources.configuration.screenWidthDp>=720
+    private fun promotePane(i:Int){
+        if(isWideDual()&&order.getOrNull(1)==i)swapPanes()
+    }
+    private fun layoutPanes(updateAudio:Boolean=true){
+        val horizontal=isWideDual()
         paneContainer.orientation=if(horizontal)LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         order.forEachIndexed{position,i->
             val p=panes[i]
@@ -116,9 +122,18 @@ class DualActivity:Activity(){
             p.wrap.layoutParams=if(horizontal)LinearLayout.LayoutParams(0,-1,1f).apply{if(position==1)marginStart=dp(9)}
                 else LinearLayout.LayoutParams(-1,0,1f).apply{if(position==1&&expanded<0)topMargin=dp(9)}
             p.expand.text=if(expanded==i)"缩小" else "放大"
+            val secondary=horizontal&&position==1
+            p.wideRole.visibility=if(horizontal)View.VISIBLE else View.GONE
+            p.wideRole.text=if(secondary)"副屏 · 第 ${i+1} 路 · 点击切为主屏" else "主屏 · 第 ${i+1} 路"
+            val promote=if(secondary)View.OnClickListener{promotePane(i)} else null
+            p.wideRole.setOnClickListener(promote)
+            p.wideRole.isClickable=secondary
+            p.wideRole.isFocusable=secondary
+            // PlayerView still handles controller visibility; its controls consume their own taps.
+            p.video.setOnClickListener(promote)
         }
         collapse.visibility=if(expanded>=0)View.VISIBLE else View.GONE
-        applyAudio()
+        if(updateAudio)applyAudio()
     }
     private fun focus(i:Int){
         if(i==expanded)return
@@ -136,7 +151,8 @@ class DualActivity:Activity(){
         order.reverse()
         order.forEach{paneContainer.bringChildToFront(panes[it].wrap)}
         paneContainer.requestLayout();paneContainer.invalidate()
-        layoutPanes()
+        // Reordering does not need to reapply audio attributes or track selection.
+        layoutPanes(updateAudio=false)
     }
     private fun cycleAspect(i:Int){
         val pane=panes[i]
