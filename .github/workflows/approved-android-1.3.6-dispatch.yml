@@ -1,0 +1,38 @@
+name: Dispatch approved Android 1.3.6 once
+on:
+  push:
+    branches: [publish-dispatch-android-1.3.6]
+    paths: ['.github/workflows/approved-android-1.3.6-dispatch.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'dustweb/yourown-live' && github.ref == 'refs/heads/publish-dispatch-android-1.3.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dustweb/yourown-live
+    steps:
+      - name: Dispatch unchanged release workflow after exact main commit is observed
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected='fc94ddc4d726a5c24c83bb720aca020714f39cbf'
+          base='b9b7fc5a9e56e5e7193682094d91f14e0bdf0375'
+          for attempt in {1..20}; do
+            head="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$head" == "$expected" ]]; then
+              build="$(gh api -X GET "repos/$GH_REPO/actions/workflows/android.yml/runs" -f branch=main -f event=push -f head_sha="$expected" --jq .total_count)"
+              if [[ "$build" != 0 ]]; then break; fi
+            elif [[ "$head" != "$base" ]]; then
+              echo 'Main moved beyond the approved commit; refusing to dispatch.' >&2
+              exit 1
+            fi
+            sleep 6
+          done
+          [[ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" == "$expected" && "${build:-0}" != 0 ]]
+          dispatched="$(gh api -X GET "repos/$GH_REPO/actions/workflows/android.yml/runs" -f branch=main -f event=workflow_dispatch -f head_sha="$expected" --jq .total_count)"
+          [[ "$dispatched" == 0 ]] || { echo 'An exact-commit manual run already exists; refusing a duplicate.' >&2; exit 1; }
+          gh workflow run android.yml --repo "$GH_REPO" --ref main -f device_checks_passed=true -f candidate_run_id=49001345634
