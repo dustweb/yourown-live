@@ -387,6 +387,42 @@ class MainActivity:ComponentActivity(){
         }
     }
     private fun updateTimerUi(){playerOverlay.updateTimerUi();appSettings.refresh()}
+    private val boost=SessionBoost{showNotice("当前音频输出不支持增强，已恢复原音量")}
+    private fun boostMenu(){
+        val active=player
+        if(active==null||active.mediaItemCount==0){showNotice("请先开始播放");return}
+        val levels=listOf(100,125,150,200)
+        ui.chooseSheet("音量增强 · 仅当前直播间",levels.map{it.toString()+"%"},levels.indexOf(boost.percent)){i->
+            val value=levels[i]
+            if(player!==active)return@chooseSheet
+            if(value==100||value<=boost.percent)boost.choose(value)
+            else AlertDialog.Builder(this).setTitle("增强到 "+value+"%？")
+                .setMessage("增强可能造成失真或音量突增。请先降低系统音量，佩戴耳机时尤其注意。")
+                .setPositiveButton("确认增强"){_,_->if(player===active)boost.choose(value)}
+                .setNegativeButton("取消",null).show()
+        }
+    }
+    private fun delayMenu(){
+        val room=current
+        if(room==null||room.platform==Platform.DIRECT||result?.replay==true){
+            showNotice("请先打开平台直播间，回放与直链不支持延迟");return
+        }
+        val box=ui.column().apply{setPadding(dp(22),dp(12),dp(22),0)}
+        val value=ui.label("",16f,MobileUi.text,true)
+        val slider=SeekBar(this).apply{max=30;progress=playback.delaySeconds(room)}
+        fun update(seconds:Int){value.text=if(seconds==0)"不额外延迟" else "目标延迟 "+seconds+" 秒"}
+        update(slider.progress)
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean){update(n)}
+            override fun onStartTrackingTouch(bar:SeekBar){}
+            override fun onStopTrackingTouch(bar:SeekBar){}
+        })
+        box.addView(value);box.addView(slider)
+        box.addView(ui.label("仅单屏生效，弹幕与醒目留言同步延后。更改后会重连，实际延迟取决于播放列表和缓存容量。",13f))
+        AlertDialog.Builder(this).setTitle("直播延迟 · "+room.id).setView(box)
+            .setPositiveButton("应用"){_,_->playback.setDelay(room,slider.progress)}
+            .setNegativeButton("取消",null).show()
+    }
     private fun playerMore(){
         fun a(name:String,icon:Int,action:()->Unit)=MobileUi.SheetAction(name,icon,action)
         ui.actionSheet("更多播放操作",listOf(
@@ -406,7 +442,10 @@ class MainActivity:ComponentActivity(){
             a("画面比例："+aspectMode.label,R.drawable.ic_expand){playerOverlay.cycleAspectMode()},
             a("播放诊断",R.drawable.ic_quality){diagnostics()},
             a("截图",R.drawable.ic_capture){playerOverlay.captureFrame()},
-            a("停止播放",R.drawable.ic_close){stopPlayback(false)}
+            a("停止播放",R.drawable.ic_close){stopPlayback(false)},
+            a("直播延迟",R.drawable.ic_quality){delayMenu()},
+            a("音量增强",R.drawable.ic_volume){boostMenu()},
+            a("观看统计",R.drawable.ic_nav_live){showHistory()}
         ))
     }
     private fun stopPlayback(clearRoom:Boolean){
@@ -414,7 +453,7 @@ class MainActivity:ComponentActivity(){
         meteredPrompt?.dismiss();PlaybackNetwork.resetConsent()
         SleepTimer.cancel()
         roomEntry.cancel()
-        playback.stop(clearRoom);chatController.stopChat()
+        boost.choose(100);playback.stop(clearRoom);chatController.stopChat()
         if(AudioService.active)stopService(Intent(this,AudioService::class.java))
         if(clearRoom){if(::lines.isInitialized)lines.isEnabled=false;videoRatio=16f/9f}
         refreshMini();status.text="已停止播放"
@@ -594,13 +633,44 @@ class MainActivity:ComponentActivity(){
         if(room.platform==Platform.DIRECT){status.text="不分享可能含有临时令牌的媒体地址";return}
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,room.page()),"分享直播间"))
     }
+    private val pipAction by lazy{packageName+".PIP_TOGGLE"}
+    private var pipRegistered=false
+    private val pipControl=object:android.content.BroadcastReceiver(){
+        override fun onReceive(context:android.content.Context,intent:Intent){
+            if(!isInPictureInPictureMode||intent.action!=pipAction)return
+            val p=player?:return
+            if(p.playWhenReady)p.pause() else p.play()
+        }
+    }
+    private fun pipParams():PictureInPictureParams{
+        val playing=player?.playWhenReady==true
+        val label=if(playing)"暂停" else "继续"
+        val icon=android.graphics.drawable.Icon.createWithResource(this,
+            if(playing)android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        val action=android.app.PendingIntent.getBroadcast(this,138,Intent(pipAction).setPackage(packageName),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val rect=android.graphics.Rect()
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((videoRatio.coerceIn(0.5f,2.35f)*1000).toInt(),1000))
+            .setActions(listOf(android.app.RemoteAction(icon,label,label,action)))
+            .apply{if(video.getGlobalVisibleRect(rect))setSourceRectHint(rect)}.build()
+    }
+    private fun updatePip(){
+        if(isInPictureInPictureMode&&::video.isInitialized)runCatching{setPictureInPictureParams(pipParams())}
+    }
     private fun enterPip(){
         if(player?.mediaItemCount?.let{it>0}!=true){status.text="请先开始播放";return}
         if(selectedTab!=0)selectTab(0)
         if(voiceOnly){status.text="语音模式请使用后台听直播，或先恢复画面";return}
         if(!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){status.text="设备不支持画中画";return}
-        val params=PictureInPictureParams.Builder().setAspectRatio(Rational(16,9)).build()
-        runCatching{enterPictureInPictureMode(params)}.onFailure{status.text="画中画不可用，请检查系统权限"}
+        runCatching{
+            if(!pipRegistered){
+                androidx.core.content.ContextCompat.registerReceiver(this,pipControl,android.content.IntentFilter(pipAction),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+                pipRegistered=true
+            }
+            check(enterPictureInPictureMode(pipParams()))
+        }.onFailure{status.text="画中画不可用，请检查系统权限"}
     }
     override fun onPictureInPictureModeChanged(inPictureInPictureMode:Boolean,newConfig:Configuration){
         super.onPictureInPictureModeChanged(inPictureInPictureMode,newConfig)
@@ -717,20 +787,27 @@ class MainActivity:ComponentActivity(){
         }
         override fun roomOpened(room:Room,changed:Boolean,automatic:Boolean){
             ensureWatchPage()
-            if(changed){decoderPrompt?.dismiss();voiceOnly=false;voiceSuppressed=false;if(chatResumeRoom!=room)chatResumeRoom=null}
+            if(changed){boost.choose(100);decoderPrompt?.dismiss();voiceOnly=false;voiceSuppressed=false;if(chatResumeRoom!=room)chatResumeRoom=null}
             videoRatio=16f/9f
             if(!wide&&!isInPictureInPictureMode)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
             if(!automatic)watchScroll.post{watchScroll.scrollTo(0,0)}
             voiceToggle.visibility=if(room.platform==Platform.XIAOHONGSHU)View.VISIBLE else View.GONE
+            chatController.delayMs=ViewingOptions.delayMs(playback.delaySeconds(room))
             if(chatEnabled)chatController.startChat(room)
             roomEntry.roomOpened(room)
         }
         override fun roomResolved(room:Room,resolved:Resolved){
             recentController.rememberRoom(room,resolved.title)
+            if(resolved.replay&&chatController.delayMs>0){
+                chatController.delayMs=0
+                if(chatEnabled)chatController.startChat(room)
+            }
+            if(room.platform==Platform.DOUYU&&resolved.replay)favoritesController.observeRoom(room,LiveResolver.RoomStatus(resolved.title,false,replay=true),false)
             if(room.platform==Platform.XIAOHONGSHU)favoritesController.observeRoom(room,LiveResolver.RoomStatus(resolved.anchor.ifBlank{resolved.title},!resolved.replay,resolved.hostId,resolved.replay),!resolved.replay)
         }
         override fun attach(player:ExoPlayer?){
             if(!::video.isInitialized)return
+            boost.attach(player)
             video.player=player
             if(player!=null){player.volume=playerVolume;applyVoice(player)}
         }
@@ -742,10 +819,11 @@ class MainActivity:ComponentActivity(){
         }
         override fun firstFrame(player:ExoPlayer){startVoiceProbe(player);playerOverlay.showOverlay()}
         override fun videoRatio(ratio:Float){
-            videoRatio=ratio
+            videoRatio=ratio;updatePip()
             if(!wide&&!isInPictureInPictureMode&&::playerFrame.isInitialized)playerFrame.layoutParams=LinearLayout.LayoutParams(-1,portraitVideoHeight())
         }
         override fun playWhenReady(player:ExoPlayer,ready:Boolean){
+            updatePip()
             if(!ready&&!playback.shouldRestore())chatResumeRoom=null
             if(::voicePause.isInitialized)voicePause.text=if(ready)"暂停" else "继续"
             if(!ready||overlayVisible)playerOverlay.showOverlay()
@@ -771,11 +849,34 @@ class MainActivity:ComponentActivity(){
         runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(r.page())))}.onFailure{status.text="未找到浏览器"}
     }
     private fun favoriteRoom(r:Room){favoritesController.add(r,if(current==r)result?.hostId.orEmpty() else "")}
+    private val exportHistory=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){uri->
+        if(uri!=null){
+            val rows=playback.watchStats().second
+            workers.storage.execute{
+                val saved=runCatching{
+                    checkNotNull(contentResolver.openOutputStream(uri,"wt")).bufferedWriter(Charsets.UTF_8).use{
+                        it.write(WatchReport.csv(rows))
+                    }
+                }
+                runOnUiThread{if(!isDestroyed)showNotice(if(saved.isSuccess)"已导出观看统计" else "无法写入文件，请重试")}
+            }
+        }
+    }
     private fun showHistory(){
         val (total,top)=playback.watchStats()
         fun duration(s:Long)=((s/3600).toString()+"小时 "+((s%3600)/60)+"分钟 "+(s%60)+"秒")
-        val entries=top.joinToString("\n"){it.first+"："+duration(it.second)}
-        AlertDialog.Builder(this).setTitle("累计观看时长").setMessage("总计："+duration(total)+"\n\n"+entries.ifBlank{"暂无记录"}).setPositiveButton("关闭",null).show()
+        val platforms=WatchReport.byPlatform(top).joinToString("\n"){it.first+"  "+duration(it.second)}
+        val entries=top.take(12).mapIndexed{i,row->
+            val platform=Platform.valueOf(row.first.substringBefore(':')).label
+            (i+1).toString()+". "+platform+" "+row.first.substringAfter(':')+"  "+duration(row.second)
+        }.joinToString("\n")
+        val report=if(top.isEmpty())"暂无记录" else "单屏累计 "+duration(total)+" · "+top.size+" 个房间\n\n按平台\n"+platforms+
+            "\n\n观看最多的房间\n"+entries+"\n\n仅统计单屏平台播放，导出包含全部已记录房间。"
+        val dialog=AlertDialog.Builder(this).setTitle("累计观看时长").setMessage(report).setPositiveButton("关闭",null)
+        if(top.isNotEmpty())dialog.setNeutralButton("导出 CSV"){_,_->
+            runCatching{exportHistory.launch("yourown-live-history.csv")}.onFailure{showNotice("无法打开文件选择器")}
+        }
+        dialog.show()
     }
     private fun rotate(){
         if(playerLocked){playerOverlay.togglePlayerLock();return}
@@ -806,5 +907,5 @@ class MainActivity:ComponentActivity(){
     }
     override fun onTrimMemory(level:Int){super.onTrimMemory(level);discoveryController?.trimMemory(level)}
     override fun onLowMemory(){super.onLowMemory();discoveryController?.lowMemory()}
-    override fun onDestroy(){meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);roomEntry.close();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();playback.close();updates.close();appSettings.close();workers.close();super.onDestroy()}
+    override fun onDestroy(){if(pipRegistered)unregisterReceiver(pipControl);boost.attach(null);meteredPrompt?.dismiss();decoderPrompt?.dismiss();if(webDavDelegate.isInitialized())webDavController.close();SleepTimer.remove(this);roomEntry.close();ui.dismissSheet();playerOverlay.close();clearNotice();discoveryController?.close();chatController.close();favoritesController.close();playback.close();updates.close();appSettings.close();workers.close();super.onDestroy()}
 }

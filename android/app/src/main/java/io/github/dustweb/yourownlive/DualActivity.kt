@@ -50,12 +50,14 @@ class DualActivity:Activity(){
         val wrap:LinearLayout,val input:EditText,val select:Spinner,val status:TextView,
         val video:PlayerView,val wideRole:TextView,val listen:Button,val expand:Button,val aspectAction:Button,
         var aspect:VideoAspectMode=VideoAspectMode.FIT,
-        var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,
+        var timeout:Runnable?=null,var generation:Int=0,var task:Future<*>?=null,var player:ExoPlayer?=null,
         var result:Resolved?=null,var line:Int=0,var room:Room?=null,
         val attempted:MutableSet<DeferredLine> = HashSet(),
         var switching:Boolean=false,var resolving:Boolean=false,var requested:Boolean=false,
         var suspended:ResumeSnapshot?=null,var pendingInput:String="",var pendingPlatform:Platform=Platform.BILIBILI
     )
+    private val pausedByGroup=linkedSetOf<Int>()
+    private lateinit var pauseAll:Button
     private val panes=ArrayList<Pane>()
     private val ui=MobileUi(this)
     private fun dp(n:Int)=ui.dp(n)
@@ -72,7 +74,12 @@ class DualActivity:Activity(){
         head.addView(header,LinearLayout.LayoutParams(0,-2,1f))
         collapse=ui.button("恢复双屏",compact=true){focus(-1)}.apply{visibility=View.GONE}
         head.addView(collapse);root.addView(head)
-        root.addView(ui.button("交换主副屏",compact=true){swapPanes()});root.addView(ui.gap(8))
+        val bar=ui.row()
+        pauseAll=ui.button("全部暂停",compact=true){toggleGroup()}
+        ui.addWeight(bar,ui.button("交换主副屏",compact=true){swapPanes()},1.25f)
+        ui.addWeight(bar,pauseAll)
+        ui.addWeight(bar,ui.button("看播组合",compact=true){presets()})
+        root.addView(bar);root.addView(ui.gap(8))
         paneContainer=ui.column();root.addView(paneContainer,LinearLayout.LayoutParams(-1,0,1f))
         repeat(2){i->
             val wrap=ui.card(8)
@@ -107,6 +114,77 @@ class DualActivity:Activity(){
         val p=runCatching{Platform.valueOf(intent.getStringExtra("platform").orEmpty())}.getOrNull()
         val id=intent.getStringExtra("id").orEmpty()
         if(p!=null&&id.isNotBlank()){panes[0].select.setSelection(p.ordinal);panes[0].input.setText(id);open(0)}
+    }
+    private fun updateGroup(){
+        pauseAll.text=if(pausedByGroup.isEmpty())"全部暂停" else "恢复播放"
+    }
+    private fun toast(text:String)=Toast.makeText(this,text,Toast.LENGTH_SHORT).show()
+    private fun withConsent(action:()->Unit){
+        if(!PlaybackNetwork.needsConsent(guardMode(),PlaybackNetwork.metered(this))){action();return}
+        meteredDialog?.dismiss()
+        meteredDialog=AlertDialog.Builder(this).setTitle("正在使用计费网络")
+            .setMessage("双屏直播可能消耗较多流量，是否继续？")
+            .setPositiveButton("继续播放"){_,_->PlaybackNetwork.accept();action()}
+            .setNegativeButton("取消",null).show()
+    }
+    private fun toggleGroup(){
+        if(pausedByGroup.isNotEmpty()){
+            withConsent{pausedByGroup.toList().forEach{i->open(i,panes[i].room,true,true)}}
+            return
+        }
+        panes.forEachIndexed{i,p->
+            if(p.requested&&(p.resolving||p.switching||p.player?.playWhenReady==true)){
+                pausedByGroup.add(i)
+                ++p.generation;p.task?.cancel(true);p.task=null
+                p.resolving=false;p.switching=false;p.requested=false;p.suspended=null
+                release(p)
+                p.status.text="已暂停 · 恢复时重新连接直播"
+            }
+        }
+        if(pausedByGroup.isEmpty())toast("暂无正在播放的画面")
+        updateGroup()
+    }
+    private fun presets(){
+        val items=DualPreset.decode(prefs.getString("dualPresets","[]").orEmpty())
+        fun save(list:List<DualPreset>){
+            prefs.edit().putString("dualPresets",DualPreset.encode(list)).apply()
+        }
+        val options=listOf("保存当前组合") + items.map{it.title()} +
+            if(items.isEmpty())emptyList() else listOf("删除组合")
+        ui.chooseSheet("看播组合 · "+items.size+"/30",options){n->
+            when(n){
+                0->{
+                    val layout=order.mapNotNull{i->panes[i].room?.let{PanePreset(it,panes[i].aspect)}}
+                    if(layout.size!=2||layout.any{!it.valid()}){
+                        toast("请先打开两个平台直播间，直链不保存")
+                        return@chooseSheet
+                    }
+                    val preset=DualPreset(layout,order.indexOf(if(expanded>=0)previousAudible else audible))
+                    val rest=items.filterNot{it.panes.map{p->p.room}==layout.map{p->p.room}}
+                    if(rest.size>=DualPreset.LIMIT){toast("已满 30 组，请先删除旧组合");return@chooseSheet}
+                    save(listOf(preset)+rest);toast("已保存画面顺序、比例和发声设置")
+                }
+                in 1..items.size->withConsent{restorePreset(items[n-1])}
+                else->ui.chooseSheet("选择要删除的组合",items.map{it.title()}){i->
+                    AlertDialog.Builder(this).setTitle("删除组合？").setMessage(items[i].title())
+                        .setNegativeButton("取消",null).setPositiveButton("删除"){_,_->save(items.filterIndexed{j,_->j!=i})}.show()
+                }
+            }
+        }
+    }
+    private fun restorePreset(preset:DualPreset){
+        expanded=-1
+        if(order[0]!=0)swapPanes()
+        audible=preset.audible;previousAudible=audible
+        panes.forEachIndexed{i,p->
+            val slot=preset.panes[i]
+            p.select.setSelection(slot.room.platform.ordinal)
+            p.input.setText(slot.room.id)
+            p.pendingInput=slot.room.id;p.pendingPlatform=slot.room.platform
+            p.aspect=slot.aspect;applyAspect(p)
+            open(i,slot.room,true,true)
+        }
+        layoutPanes()
     }
     private fun isWideDual()=expanded<0&&resources.configuration.screenWidthDp>=720
     private fun promotePane(i:Int){
@@ -156,7 +234,9 @@ class DualActivity:Activity(){
     }
     private fun cycleAspect(i:Int){
         val pane=panes[i]
-        pane.aspect=pane.aspect.next()
+        pane.aspect=pane.aspect.next();applyAspect(pane)
+    }
+    private fun applyAspect(pane:Pane){
         pane.video.resizeMode=when(pane.aspect){
             VideoAspectMode.FIT->AspectRatioFrameLayout.RESIZE_MODE_FIT
             VideoAspectMode.FILL->AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -201,11 +281,14 @@ class DualActivity:Activity(){
         val value=if(resuming)pane.pendingInput else pane.input.text.toString()
         val platform=if(resuming)pane.pendingPlatform else Platform.entries[pane.select.selectedItemPosition.coerceAtLeast(0)]
         if(value.isBlank()&&resumeRoom==null){pane.status.text="请输入直播间";return}
+        pausedByGroup.remove(i);updateGroup()
         pane.pendingInput=value;pane.pendingPlatform=platform
         val ticket=++pane.generation
         pane.task?.cancel(true);release(pane);pane.result=null;pane.room=resumeRoom;pane.attempted.clear()
         pane.switching=false;pane.resolving=true;pane.requested=true;pane.suspended=null;pane.status.text="正在解析"
-        val pref=quality()
+        val selected=quality()
+        val pref=if(i==order[1]&&selected==QualityPreference.HIGHEST&&
+            getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)QualityPreference.BALANCED else selected
         pane.task=NetworkScope.submit(worker){
             val found=runCatching{
                 val room=resumeRoom?:ShareLink.resolve(value,platform)
@@ -241,12 +324,28 @@ class DualActivity:Activity(){
                 pane.requested=playWhenReady
                 if(!playWhenReady&&pane.switching){++pane.generation;pane.task?.cancel(true);pane.task=null;pane.switching=false}
             }
-            override fun onPlayerError(error:PlaybackException){
+            override fun onPlaybackStateChanged(state:Int){
+                if(pane.player!==player)return
+                clearTimeout(pane)
+                if(state==Player.STATE_BUFFERING&&player.playWhenReady){
+                    val timeout=Runnable{
+                        if(pane.player===player&&player.playWhenReady&&player.playbackState==Player.STATE_BUFFERING)recover()
+                    }
+                    pane.timeout=timeout
+                    pane.video.postDelayed(timeout,ViewingOptions.stallMs(player.currentPosition>0,stream.hls,0))
+                }
+                if(state==Player.STATE_ENDED&&player.playWhenReady&&!result.replay&&pane.room?.platform!=Platform.DIRECT)recover()
+            }
+            override fun onPlayerError(error:PlaybackException){recover()}
+            private fun recover(){
                 if(pane.player!==player||pane.switching||!pane.requested)return
                 val next=LineChoices.nextKnown(result,index)
                 if(next!=null&&index<4)pane.video.post{if(pane.player===player&&!pane.switching&&pane.requested)play(i,next)}
                 else if(result.deferred.any{it !in pane.attempted}&&pane.attempted.size<4)pane.video.post{if(pane.player===player&&!pane.switching&&pane.requested)loadDeferred(i,result.deferred.first{it !in pane.attempted},true)}
-                else{pane.requested=false;pane.status.text="播放失败，可重新连接"}
+                else{
+                    pane.requested=false;pane.status.text="播放失败，可重新连接"
+                    pane.video.post{if(pane.player===player&&!pane.requested)release(pane)}
+                }
             }
         })
         try{
@@ -266,6 +365,7 @@ class DualActivity:Activity(){
         }
     }
     private fun choose(i:Int){
+        if(i in pausedByGroup){toast("请先恢复播放");return}
         val pane=panes[i];val result=pane.result?:return
         val choices=LineChoices.choices(result)
         ui.chooseSheet("线路 / 画质",choices.map{it.label},LineChoices.selected(result,pane.line,choices)){n->
@@ -296,7 +396,11 @@ class DualActivity:Activity(){
             }
         }
     }
+    private fun clearTimeout(p:Pane){
+        p.timeout?.let{p.video.removeCallbacks(it)};p.timeout=null
+    }
     private fun release(p:Pane){
+        clearTimeout(p)
         p.video.keepScreenOn=false;val old=p.player;p.player=null;p.video.player=null;old?.release()
     }
     override fun onConfigurationChanged(config:Configuration){super.onConfigurationChanged(config);layoutPanes()}

@@ -27,6 +27,23 @@ object ChatCodec {
         if(content.isBlank())return null
         return ChatMessage(user.trim().take(40),content,PaidChatInfo(PaidChatInfo.identifier(platform,id),PaidChatInfo.amount(price,fen)))
     }
+    private fun douyuPaid(data:Map<String,String>,nested:Map<String,String>,voice:Boolean):ChatMessage?{
+        if(data["btype"]=="pandora"||nested["btype"]=="pandora")return null
+        fun first(vararg values:String?)=values.firstOrNull{!it.isNullOrBlank()}
+        val prices=if(voice)listOf(data["realPrice"],data["price"])
+            else listOf(data["crealPrice"],data["cprice"],data["price"],nested["cprice"])
+        val price=prices.firstOrNull{PaidChatInfo.amount(it,true)!=null}
+        if(price==null&&prices.any{it?.trim()?.toBigDecimalOrNull()?.signum()==0})return null
+        val vr=first(data["vrid"],data["vrId"],nested["vrid"],nested["vrId"])
+        val id=if(voice)first(data["chatId"],data["cid"],data["id"])
+            else first(data["cid"],nested["cid"],data["id"])
+        val stable=PaidChatInfo.identifier(Platform.DOUYU,vr)?.let{"DOUYU:vr:"+it.substringAfter(':')}
+            ?:PaidChatInfo.identifier(Platform.DOUYU,id)
+        val user=first(nested["nn"],data["un"],data["nn"]).orEmpty()
+        val text=first(nested["txt"],nested["content"],data["content"],data["txt"]).orEmpty()
+        val message=paid(Platform.DOUYU,null,price,true,user,text)?:return null
+        return message.copy(paid=message.paid?.copy(id=stable))
+    }
     fun douyu(bytes:ByteArray):List<ChatMessage>{
         if(bytes.size>LIMIT)return emptyList()
         val out=ArrayList<ChatMessage>()
@@ -44,10 +61,7 @@ object ChatCodec {
                 }
                 "comm_chatmsg"->{
                     val nested=stt(fields["chatmsg"].orEmpty())
-                    paid(Platform.DOUYU,fields["cid"]?:nested["cid"]?:fields["id"],
-                        fields["cprice"]?:fields["price"]?:nested["cprice"],true,
-                        nested["nn"]?:fields["nn"].orEmpty(),
-                        nested["txt"]?:nested["content"]?:fields["txt"]?:fields["content"].orEmpty())?.let(out::add)
+                    douyuPaid(fields,nested,false)?.let(out::add)
                 }
                 "voice_trlt"->{
                     val raw=fields["list"].orEmpty()
@@ -56,8 +70,7 @@ object ChatCodec {
                         else if(raw.contains("@="))listOf(stt(raw))else emptyList()
                     for(entry in entries){
                         if(out.size>=200)break
-                        paid(Platform.DOUYU,entry["id"]?:entry["chatId"]?:entry["cid"],entry["realPrice"]?:entry["price"],true,
-                            entry["un"]?:entry["nn"].orEmpty(),entry["content"]?:entry["txt"].orEmpty())?.let(out::add)
+                        douyuPaid(entry,emptyMap(),true)?.let(out::add)
                     }
                 }
             }

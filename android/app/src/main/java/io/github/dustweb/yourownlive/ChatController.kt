@@ -48,9 +48,19 @@ internal class ChatController(
     private lateinit var chatStatus:TextView
     private lateinit var chatToggle:Button
     private lateinit var danmakuView:DanmakuView
+    var delayMs=0
     private fun flushChat(ticket:Int){
         if(ticket!=chatGeneration||!chatEnabled||activity.isDestroyed)return
-        val messages=chatInbox.drain(ticket,24).filter{it.paidDeleteId!=null||danmakuOptions.accepts(it.text)}
+        val batch=chatInbox.drain(ticket,24)
+        if(batch.isEmpty())return
+        // One bounded batch per 250 ms (at most 120 delayed batches).
+        if(delayMs==0)displayBatch(ticket,batch)
+        else chatHandler.postAtTime(Runnable{displayBatch(ticket,batch)},chatFlushToken,
+            SystemClock.uptimeMillis()+delayMs.coerceIn(0,30000))
+    }
+    private fun displayBatch(ticket:Int,batch:List<ChatMessage>){
+        if(ticket!=chatGeneration||!chatEnabled||activity.isDestroyed)return
+        val messages=batch.filter{it.paidDeleteId!=null||danmakuOptions.accepts(it.text)}
         if(messages.isEmpty())return
         val now=SystemClock.uptimeMillis()
         val changes=LinkedHashMap<Long,DanmakuDeduper.Entry>()

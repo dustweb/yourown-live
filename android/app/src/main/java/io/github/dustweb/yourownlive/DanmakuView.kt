@@ -25,14 +25,14 @@ class DanmakuView(context:Context):View(context){
     private var lastLane=0
     private var lanes=1
     private var scheduled=false
+    private val power=context.getSystemService(android.os.PowerManager::class.java)
     private var lastFrame=0L
     private val frame=object:Choreographer.FrameCallback{
         override fun doFrame(frameTimeNanos:Long){
             scheduled=false
             if(!isAttachedToWindow||!isShown||windowVisibility!=VISIBLE||items.isEmpty())return
-            // At most ~30 fps on 60/90/120 Hz displays. A small jitter tolerance
-            // prevents missing an entire frame due to nanosecond rounding.
-            if(lastFrame==0L||frameTimeNanos-lastFrame>=33_000_000L){
+            // Follow vsync during playback. Retain the old cap in battery saver.
+            if(!power.isPowerSaveMode||lastFrame==0L||frameTimeNanos-lastFrame>=33_000_000L){
                 lastFrame=frameTimeNanos;invalidate()
             }
             schedule()

@@ -181,7 +181,11 @@ object LiveResolver {
     internal fun parseRoomStatus(platform:Platform,d:JSONObject):RoomStatus=when(platform){
         Platform.BILIBILI->RoomStatus(d.optString("title"),when(d.optInt("live_status",-1)){1->true;0,2->false;else->null},replay=d.optInt("live_status",-1)==2)
         Platform.HUYA->RoomStatus(d.optJSONObject("profileInfo")?.optString("nick")?:"",when(d.optString("liveStatus")){"ON"->true;"OFF"->false;else->null})
-        Platform.DOUYU->RoomStatus(d.optString("nickname"),when(d.optInt("show_status",-1)){1->true;2,0->false;else->null})
+        Platform.DOUYU->{
+            val status=d.optInt("show_status",-1)
+            val loop=status==1&&(d.optInt("videoLoop")==1||d.optBoolean("videoLoop")||d.optInt("video_loop")==1)
+            RoomStatus(d.optString("nickname"),when(status){1->!loop;2,0->false;else->null},replay=loop)
+        }
         Platform.DOUYIN->RoomStatus(d.optString("title"),when(d.optInt("status",-1)){2->true;4->false;else->null})
         else->RoomStatus("",null)
     }
@@ -267,7 +271,8 @@ object LiveResolver {
         val signed=douyuSignedRequest(rid)
         val initial=douyuPlay(rid,signed,"0","")
         val alternatives=DeferredLines.douyu(initial)
-        val title=info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播"
+        val loop=info?.let{parseRoomStatus(Platform.DOUYU,it).replay}==true
+        val title=(info?.optString("room_name")?.takeIf{it.isNotBlank()}?:"斗鱼直播")+(if(loop)" · 轮播" else "")
         // Fetch one selected advertised quality if the user requested it.
         // Unknown rate IDs are not assumed to represent a measured bitrate.
         val primary=douyuStream(rid,initial)
@@ -277,16 +282,16 @@ object LiveResolver {
             if(best>0){
                 val line=choices[best-1]
                 val preferred=runCatching{douyuStream(rid,douyuPlay(rid,signed,line.rate,line.cdn,true))}.getOrNull()
-                if(preferred!=null)return Resolved(title,listOf(preferred.copy(deferredLine=line))+listOfNotNull(primary).filter{it.url!=preferred.url},deferred=alternatives)
+                if(preferred!=null)return Resolved(title,listOf(preferred.copy(deferredLine=line))+listOfNotNull(primary).filter{it.url!=preferred.url},replay=loop,deferred=alternatives)
             }
         }
         // Happy path: do not wait for optional CDN or quality requests.
-        primary?.let{return Resolved(title,listOf(it),deferred=alternatives)}
+        primary?.let{return Resolved(title,listOf(it),replay=loop,deferred=alternatives)}
         // If the primary is unusable, bounded alternatives are still tried.
         for(line in alternatives.take(2)){
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             val stream=runCatching{douyuStream(rid,douyuPlay(rid,signed,line.rate,line.cdn,true))}.getOrNull()?:continue
-            return Resolved(title,listOf(stream.copy(deferredLine=line)),deferred=alternatives)
+            return Resolved(title,listOf(stream.copy(deferredLine=line)),replay=loop,deferred=alternatives)
         }
         error("斗鱼未发现可用 HTTPS 流")
     }

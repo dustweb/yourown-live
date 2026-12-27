@@ -28,3 +28,21 @@ class WatchHistory {
     fun total():Long=seconds.values.sum()
     fun top(n:Int=12):List<Pair<String,Long>> =seconds.entries.sortedByDescending{it.value}.take(n).map{it.key to it.value}
 }
+
+internal object WatchReport{
+    fun byPlatform(rows:List<Pair<String,Long>>)=rows.groupBy{it.first.substringBefore(':')}
+        .map{(platform,entries)->Platform.valueOf(platform).label to entries.sumOf{it.second}}
+        .sortedByDescending{it.second}
+
+    // Allow only public room identifiers. Prefix text so spreadsheets retain
+    // long numeric IDs and cannot evaluate a leading minus as a formula.
+    fun csv(rows:List<Pair<String,Long>>)=buildString{
+        append("\uFEFF平台,直播间,累计秒数\r\n")
+        for((key,seconds) in rows){
+            val platform=Platform.entries.firstOrNull{it.name==key.substringBefore(':')&&it!=Platform.DIRECT}?:continue
+            val id=key.substringAfter(':',"")
+            if(!id.matches(Regex("[A-Za-z0-9_-]{1,100}"))||seconds<0)continue
+            append(platform.label).append(",房间 ").append(id).append(',').append(seconds).append("\r\n")
+        }
+    }
+}

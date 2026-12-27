@@ -49,6 +49,14 @@ internal class PlayerController(
     private var generation=0
     private var playbackEpoch=0
     private var listener:Player.Listener?=null
+    private var playerDelayMs=0
+    fun delaySeconds(room:Room):Int=ViewingOptions.delayKey(room)?.let{preferences.getInt(it,0).coerceIn(0,30)}?:0
+    fun setDelay(room:Room,seconds:Int){
+        val key=ViewingOptions.delayKey(room)?:return
+        if(current!=room||seconds !in 0..30||delaySeconds(room)==seconds)return
+        preferences.edit().apply{if(seconds==0)remove(key) else putInt(key,seconds)}.apply()
+        if(shouldRestore())reconnect()
+    }
     private var playerProfile:BufferProfile?=null
     private var playerEnhanced:Boolean?=null
     private var playerDecoder:DecoderMode?=null
@@ -214,12 +222,13 @@ internal class PlayerController(
         stream.deferredLine?.let{attemptedDeferred.add(it)}
         attemptedKnown.add(stream.url)
         val enhanced=stream.enhancedFlv&&!stream.hls
-        val reuse=player!=null&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)&&PlaybackPolicy.canReuseDecoder(playerDecoder,decoderMode)
+        val extra=if(r.replay)0 else ViewingOptions.delayMs(current?.let(::delaySeconds)?:0)
+        val reuse=player!=null&&playerDelayMs==extra&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)&&PlaybackPolicy.canReuseDecoder(playerDecoder,decoderMode)
         resetPlayback(keepInstance=reuse);index=i
         autoResumeAllowed=true;firstFrameStarted=SystemClock.elapsedRealtime();firstFrameMs=null
         val p=try{
-            player?:PlaybackSources.builder(app,OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers),stream,profile=bufferProfile,decoderMode=decoderMode).build().also{
-                playerProfile=bufferProfile;playerEnhanced=enhanced;playerDecoder=decoderMode
+            player?:PlaybackSources.builder(app,OkHttpDataSource.Factory(LiveResolver.client).setDefaultRequestProperties(stream.headers),stream,profile=bufferProfile,decoderMode=decoderMode,delayMs=extra).build().also{
+                playerDelayMs=extra;playerProfile=bufferProfile;playerEnhanced=enhanced;playerDecoder=decoderMode
             }
         }catch(e:Exception){
             lastFailure=PlaybackFailure(current?.platform,DiagnosticStage.PLAYBACK,DiagnosticError.INITIALIZATION,elapsedMs=SystemClock.elapsedRealtime()-firstFrameStarted)
@@ -266,7 +275,7 @@ internal class PlayerController(
                 if(state==Player.STATE_READY)events.message(stream.label+" · 播放就绪")
                 if(state==Player.STATE_BUFFERING&&p.playWhenReady){
                     val timeout=Runnable{if(valid()&&p.playbackState==Player.STATE_BUFFERING&&p.playWhenReady)failover(p,"连接或缓冲超时")}
-                    stallTimeout=timeout;main.postDelayed(timeout,25_000)
+                    stallTimeout=timeout;main.postDelayed(timeout,ViewingOptions.stallMs(firstFrameMs!=null,stream.hls,extra))
                 }
                 if(state==Player.STATE_ENDED&&p.playWhenReady&&current?.platform!=Platform.DIRECT&&!r.replay)failover(p,"直播流结束")
                 events.changed()
@@ -281,9 +290,9 @@ internal class PlayerController(
         // Each line gets its own headers and extractor. Reuse the player, not
         // old authenticated MediaSource instances.
         try{
-            p.setMediaSource(PlaybackSources.source(stream,bufferProfile,r.replay,current?.platform==Platform.DIRECT))
+            p.setMediaSource(PlaybackSources.source(stream,bufferProfile,r.replay,current?.platform==Platform.DIRECT,extra))
             events.attach(p);events.changed()
-            events.message(stream.label+" · 连接中")
+            events.message(stream.label+if(extra>0)" · 目标延迟 "+extra/1000+" 秒" else " · 连接中")
             p.playWhenReady=true;p.prepare()
         }catch(e:Exception){failover(p,e.javaClass.simpleName)}
     }
@@ -399,7 +408,7 @@ internal class PlayerController(
     fun watchStats():Pair<Long,List<Pair<String,Long>>>{
         recordWatch()
         if(player?.isPlaying==true)watchingSince=SystemClock.elapsedRealtime()
-        return history.total() to history.top()
+        return history.total() to history.top(1000)
     }
     private fun resetPlayback(keepInstance:Boolean=false){
         ++playbackEpoch;cancelDeferred();clearRetry()
