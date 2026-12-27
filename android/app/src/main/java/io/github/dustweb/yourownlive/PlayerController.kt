@@ -221,7 +221,7 @@ internal class PlayerController(
         val r=result?:return;val stream=r.streams.getOrNull(i)?:return
         stream.deferredLine?.let{attemptedDeferred.add(it)}
         attemptedKnown.add(stream.url)
-        val enhanced=stream.enhancedFlv&&!stream.hls
+        val enhanced=(stream.enhancedFlv||stream.douyuFlv)&&!stream.hls
         val extra=if(r.replay)0 else ViewingOptions.delayMs(current?.let(::delaySeconds)?:0)
         val reuse=player!=null&&playerDelayMs==extra&&PlaybackPolicy.canReuse(playerProfile,bufferProfile,playerEnhanced,enhanced)&&PlaybackPolicy.canReuseDecoder(playerDecoder,decoderMode)
         resetPlayback(keepInstance=reuse);index=i

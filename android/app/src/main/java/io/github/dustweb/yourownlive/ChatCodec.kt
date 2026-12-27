@@ -33,7 +33,7 @@ object ChatCodec {
         val prices=if(voice)listOf(data["realPrice"],data["price"])
             else listOf(data["crealPrice"],data["cprice"],data["price"],nested["cprice"])
         val price=prices.firstOrNull{PaidChatInfo.amount(it,true)!=null}
-        if(price==null&&prices.any{it?.trim()?.toBigDecimalOrNull()?.signum()==0})return null
+        if(price==null&&prices.any{it!=null&&it.length<=24&&it.trim().toBigDecimalOrNull()?.signum()==0})return null
         val vr=first(data["vrid"],data["vrId"],nested["vrid"],nested["vrId"])
         val id=if(voice)first(data["chatId"],data["cid"],data["id"])
             else first(data["cid"],nested["cid"],data["id"])

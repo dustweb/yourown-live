@@ -26,7 +26,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
  * H.264/ordinary FLV uses Media3's normal extractor unless the user opts in.
  */
 @OptIn(UnstableApi::class)
-class LiveFlvExtractor:Extractor{
+class LiveFlvExtractor(private val filterDouyuAac:Boolean=false):Extractor{
     private lateinit var output:ExtractorOutput
     private var video:TrackOutput?=null
     private var audio:TrackOutput?=null
@@ -109,7 +109,9 @@ class LiveFlvExtractor:Extractor{
                             .setChannelCount(parsed.channelCount).setSampleRate(parsed.sampleRateHz).setInitializationData(listOf(config)).build())
                         audioFormat=true
                     }
-                    1->if(audioFormat&&size>2)samplePayload(out,2,size-2,time,true)
+                    1->if(audioFormat&&size>2&&(!filterDouyuAac||!DouyuAac.metadataOnly(data,2,size-2))){
+                        samplePayload(out,2,size-2,time,true)
+                    }
                 }
             }
             2->{
@@ -189,7 +191,8 @@ object PlaybackSources{
         return androidx.media3.exoplayer.ExoPlayer.Builder(context,renderers).setMediaSourceFactory(factory(data,stream)).setLoadControl(load)
     }
     fun factory(data:DataSource.Factory,stream:Stream):DefaultMediaSourceFactory=
-        if(stream.enhancedFlv&&!stream.hls)DefaultMediaSourceFactory(data,ExtractorsFactory{arrayOf<Extractor>(LiveFlvExtractor())})
+        if((stream.enhancedFlv||stream.douyuFlv)&&!stream.hls)
+            DefaultMediaSourceFactory(data,ExtractorsFactory{arrayOf<Extractor>(LiveFlvExtractor(stream.douyuFlv))})
         else DefaultMediaSourceFactory(data)
     fun item(stream:Stream,profile:BufferProfile=BufferProfile.BALANCED,replay:Boolean=false,direct:Boolean=false,delayMs:Int=0):androidx.media3.common.MediaItem{
         return androidx.media3.common.MediaItem.Builder().setUri(stream.url).apply{

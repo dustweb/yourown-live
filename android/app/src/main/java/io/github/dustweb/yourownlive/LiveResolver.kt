@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 // Algorithms adapted from upstream MIT-licensed stream-extractor.ts, v0.1.16.
-data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false,val deferredLine:DeferredLine?=null,val qualityHint:Int?=null)
+data class Stream(val url:String,val label:String,val hls:Boolean,val headers:Map<String,String> = emptyMap(),val enhancedFlv:Boolean=false,val deferredLine:DeferredLine?=null,val qualityHint:Int?=null,val douyuFlv:Boolean=false)
 data class Resolved(val title:String,val streams:List<Stream>,val hostId:String="",val anchor:String="",val replay:Boolean=false,val deferred:List<DeferredLine> = emptyList())
 object LiveResolver {
     internal const val UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
@@ -261,7 +261,9 @@ object LiveResolver {
         val base=data.optString("rtmp_url");val path=data.optString("rtmp_live")
         if(base.isBlank()||path.isBlank())return null
         val url=https(base.trimEnd('/')+"/"+path.trimStart('/'))
-        return if(valid(url))Stream(url,"画质 "+data.optString("rate")+" · "+data.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8"),mapOf("Referer" to "https://www.douyu.com/"+rid,"User-Agent" to UA))else null
+        return if(valid(url))Stream(url,"画质 "+data.optString("rate")+" · "+data.optString("rtmp_cdn"),url.toHttpUrl().encodedPath.endsWith(".m3u8",true),
+            mapOf("Referer" to "https://www.douyu.com/"+rid,"User-Agent" to UA),
+            douyuFlv=url.toHttpUrl().encodedPath.endsWith(".flv",true))else null
     }
     private fun douyu(r:Room,fresh:Boolean,quality:QualityPreference):Resolved{
         val info=runCatching{douyuInfo(r,fresh)}.getOrNull()
